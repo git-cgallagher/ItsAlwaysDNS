@@ -1,0 +1,4 @@
+/target
+/dist
+# Site-specific configuration (real zones and DNS servers) stays out of the repository.
+/config.local.toml

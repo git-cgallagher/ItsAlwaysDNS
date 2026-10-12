@@ -1,0 +1,486 @@
+//! The daemon: listeners, control API, interception watchdog, health checks, config reload.
+
+use std::net::{SocketAddr, ToSocketAddrs};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
+
+use parking_lot::Mutex;
+use tokio::sync::{Notify, watch};
+
+use crate::config::{Config, InterceptMode};
+use crate::engine::{self, Engine, LayerStatus, Runtime};
+use crate::health;
+use crate::platform::{self, InterceptPlan, Interceptor};
+use crate::querylog::now_ms;
+use crate::upstream::net;
+
+pub struct RunOptions {
+    pub config_path: PathBuf,
+    /// Create the config from the example when it does not exist.
+    pub create_config: bool,
+}
+
+/// Shared control surface used by the API (and the Windows service stop handler).
+pub struct Daemon {
+    pub config_path: PathBuf,
+    pub rt: Arc<Runtime>,
+    pub api_token: String,
+    interceptors: Mutex<Vec<Box<dyn Interceptor>>>,
+    applied: Mutex<bool>,
+    wake: Notify,
+    config_mtime: Mutex<Option<SystemTime>>,
+}
+
+impl Daemon {
+    /// A daemon around an existing runtime without listeners or interception (API tests).
+    pub fn detached(config_path: PathBuf, rt: Arc<Runtime>, api_token: String) -> Arc<Daemon> {
+        Arc::new(Daemon {
+            config_mtime: Mutex::new(mtime(&config_path)),
+            config_path,
+            rt,
+            api_token,
+            interceptors: Mutex::new(Vec::new()),
+            applied: Mutex::new(false),
+            wake: Notify::new(),
+        })
+    }
+
+    /// Re-reads the config file and swaps in a new engine. Keeps the old one on error.
+    pub fn reload(&self) -> Result<Vec<String>, String> {
+        let cfg = Config::load(&self.config_path).map_err(|e| e.to_string())?;
+        let mode_changed = cfg.interception != self.rt.config().interception;
+        let engine = Engine::build(cfg).map_err(|e| e.to_string())?;
+        let warnings = engine.warnings.clone();
+        self.rt.install(engine);
+        *self.config_mtime.lock() = mtime(&self.config_path);
+        if mode_changed {
+            self.rebuild_interceptors();
+        }
+        self.wake.notify_one();
+        tracing::info!("configuration reloaded from {}", self.config_path.display());
+        Ok(warnings)
+    }
+
+    /// Validates and writes new config text (keeping a .bak), then reloads.
+    pub fn save_config(&self, text: &str) -> Result<Vec<String>, String> {
+        let cfg = Config::parse(text).map_err(|e| e.to_string())?;
+        Engine::build(cfg).map_err(|e| e.to_string())?;
+        // Keep the file's existing line-ending style (editors send LF).
+        let crlf = std::fs::read_to_string(&self.config_path).map(|t| t.contains("\r\n")).unwrap_or(cfg!(windows));
+        let normalized = text.replace("\r\n", "\n");
+        let text = if crlf { normalized.replace('\n', "\r\n") } else { normalized };
+        if self.config_path.exists() {
+            let _ = std::fs::copy(&self.config_path, self.config_path.with_extension("toml.bak"));
+        }
+        let tmp = self.config_path.with_extension("toml.tmp");
+        std::fs::write(&tmp, &text).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, &self.config_path)
+            .map_err(|e| format!("cannot replace {}: {e}", self.config_path.display()))?;
+        self.reload()
+    }
+
+    pub fn pause(&self, minutes: Option<u64>) {
+        self.rt.pause(minutes.map(|m| now_ms() + m * 60_000));
+        self.wake.notify_one();
+    }
+
+    pub fn resume(&self) {
+        self.rt.resume();
+        self.wake.notify_one();
+    }
+
+    /// Wakes the watchdog to re-check interception now.
+    pub fn poke(&self) {
+        self.wake.notify_one();
+    }
+
+    pub async fn check_server(&self, name: &str) -> Option<health::ServerHealth> {
+        let engine = self.rt.engine();
+        let up = engine.by_name.get(&name.to_ascii_lowercase())?.clone();
+        let (qname, qtype) = engine.probes.get(&up.name).cloned().unwrap_or_else(|| health::default_probe(None));
+        let outcome = health::probe(&up, &qname, qtype).await;
+        self.rt.health.record_probe(&up.name, &outcome);
+        self.rt.health.get(&up.name)
+    }
+
+    pub async fn check_all(&self) {
+        let engine = self.rt.engine();
+        let mut set = tokio::task::JoinSet::new();
+        for up in engine.servers.clone() {
+            let (qname, qtype) = engine.probes.get(&up.name).cloned().unwrap_or_else(|| health::default_probe(None));
+            set.spawn(async move {
+                let o = health::probe(&up, &qname, qtype).await;
+                (up.name.clone(), o)
+            });
+        }
+        while let Some(Ok((name, o))) = set.join_next().await {
+            self.rt.health.record_probe(&name, &o);
+        }
+    }
+
+    fn plan(&self) -> InterceptPlan {
+        let engine = self.rt.engine();
+        let cfg = &engine.config.interception;
+        InterceptPlan {
+            listen: self.rt.listen.read().clone(),
+            domains: engine.routed_domains.clone(),
+            full_capture: engine.needs_full_capture,
+            source_ports: cfg.pf_source_ports,
+            ipv6: cfg.pf_ipv6,
+            skip_interfaces: cfg.skip_interfaces.clone(),
+        }
+    }
+
+    fn rebuild_interceptors(&self) {
+        let cfg = self.rt.config();
+        let old: Vec<Box<dyn Interceptor>> = std::mem::take(&mut *self.interceptors.lock());
+        for i in &old {
+            if let Err(e) = i.remove() {
+                tracing::warn!("removing {}: {e}", i.name());
+            }
+        }
+        *self.applied.lock() = false;
+        self.rt.set_original_dst(None);
+        net::set_reserved_ports(None);
+        match platform::build_interceptors(cfg.interception.mode, &cfg.interception) {
+            Ok(list) => {
+                if list.iter().any(|i| !i.per_domain()) {
+                    net::set_reserved_ports(Some(cfg.interception.pf_source_ports));
+                }
+                *self.interceptors.lock() = list;
+                self.rt.status.write().warnings.retain(|w| !w.starts_with("interception:"));
+            }
+            Err(e) => {
+                tracing::error!("interception unavailable: {e}");
+                self.rt.status.write().warnings.push(format!("interception: {e}"));
+            }
+        }
+        let mut st = self.rt.status.write();
+        st.mode =
+            platform::resolve_auto(cfg.interception.mode).iter().map(|m| m.as_str()).collect::<Vec<_>>().join("+");
+    }
+
+    /// One watchdog pass: honor pause, (re)apply interception layers, record their status.
+    fn watchdog_pass(&self) -> bool {
+        let (paused, until) = self.rt.pause_state();
+        let plan = self.plan();
+        let list = self.interceptors.lock();
+        let mut changed = false;
+        let mut layers = Vec::new();
+        if paused {
+            if *self.applied.lock() {
+                for i in list.iter() {
+                    if let Err(e) = i.remove() {
+                        tracing::warn!("pause: removing {}: {e}", i.name());
+                    }
+                }
+                *self.applied.lock() = false;
+                self.rt.set_original_dst(None);
+                changed = true;
+                tracing::info!("interception paused");
+            }
+            for i in list.iter() {
+                layers.push(LayerStatus { name: i.name().into(), active: false, detail: "paused".into() });
+            }
+        } else {
+            let mut all_ok = true;
+            for i in list.iter() {
+                let needs = if *self.applied.lock() {
+                    match i.check(&plan) {
+                        Ok(None) => None,
+                        Ok(Some(reason)) => Some(reason),
+                        Err(e) => Some(format!("check failed: {e}")),
+                    }
+                } else {
+                    Some("starting".into())
+                };
+                let (active, detail) = match needs {
+                    None => (true, i.describe()),
+                    Some(reason) => match i.apply(&plan) {
+                        Ok(()) => {
+                            changed = true;
+                            if reason != "starting" {
+                                tracing::info!("re-applied {} ({reason})", i.name());
+                            }
+                            (true, i.describe())
+                        }
+                        Err(e) => {
+                            all_ok = false;
+                            tracing::warn!("{} could not be applied: {e}", i.name());
+                            (false, format!("{e}"))
+                        }
+                    },
+                };
+                layers.push(LayerStatus { name: i.name().into(), active, detail });
+            }
+            if !*self.applied.lock() {
+                let od = list.iter().find_map(|i| i.original_dst());
+                self.rt.set_original_dst(od);
+            }
+            *self.applied.lock() = all_ok || layers.iter().any(|l| l.active);
+        }
+        drop(list);
+        let mut st = self.rt.status.write();
+        st.layers = layers;
+        st.paused = paused;
+        st.paused_until_ms = until;
+        changed
+    }
+
+    /// Removes all interception (shutdown).
+    pub fn teardown(&self) {
+        let list = std::mem::take(&mut *self.interceptors.lock());
+        for i in &list {
+            match i.remove() {
+                Ok(()) => tracing::info!("removed {}", i.name()),
+                Err(e) => tracing::warn!("removing {}: {e}", i.name()),
+            }
+        }
+        net::set_reserved_ports(None);
+        if self.rt.config().interception.flush_os_cache {
+            let _ = platform::os::flush_os_cache();
+        }
+    }
+}
+
+fn mtime(p: &Path) -> Option<SystemTime> {
+    std::fs::metadata(p).and_then(|m| m.modified()).ok()
+}
+
+/// Loads (or creates) the config, falling back to defaults with an error banner if it is broken.
+fn load_config(opts: &RunOptions) -> anyhow::Result<Config> {
+    if !opts.config_path.exists() {
+        if !opts.create_config {
+            anyhow::bail!("config file {} does not exist (run `itsalwaysdns config init`)", opts.config_path.display());
+        }
+        if let Some(dir) = opts.config_path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(&opts.config_path, crate::config::EXAMPLE_CONFIG)?;
+        tracing::info!("wrote starter config to {}", opts.config_path.display());
+    }
+    Config::load(&opts.config_path)
+}
+
+/// Reads or creates the API token.
+fn api_token() -> String {
+    let path = platform::paths::api_token();
+    if let Ok(t) = std::fs::read_to_string(&path) {
+        let t = t.trim().to_string();
+        if t.len() >= 32 {
+            return t;
+        }
+    }
+    let mut bytes = [0u8; 24];
+    rand::fill(&mut bytes);
+    let token = hex::encode(bytes);
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Err(e) = std::fs::write(&path, &token) {
+        tracing::warn!("cannot save API token to {}: {e}", path.display());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // The token guards against web pages (CSRF / DNS rebinding), not local processes:
+        // the menu bar app runs as the logged-in user and must be able to read it.
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644));
+    }
+    token
+}
+
+/// Resolves a fresh canary name through the OS resolver; Some(true) if it reached us.
+fn selftest_once() -> (bool, String) {
+    let mut nonce = [0u8; 6];
+    rand::fill(&mut nonce);
+    let name = format!("{}.{}", hex::encode(nonce), engine::SELFTEST_SUFFIX);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let n2 = name.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send((n2.as_str(), 0u16).to_socket_addrs().map(|it| it.collect::<Vec<SocketAddr>>()));
+    });
+    match rx.recv_timeout(Duration::from_secs(4)) {
+        Ok(Ok(addrs)) if addrs.iter().any(|a| engine::is_selftest_answer(&a.ip())) => {
+            (true, "the OS resolver reaches ItsAlwaysDNS".into())
+        }
+        Ok(Ok(addrs)) => (false, format!("the OS resolver answered without us ({addrs:?})")),
+        Ok(Err(e)) => (false, format!("the OS resolver did not route the test name to ItsAlwaysDNS ({e})")),
+        Err(_) => (false, "the OS resolver timed out on the test name".into()),
+    }
+}
+
+/// Runs the daemon until `shutdown` flips to true.
+pub async fn run(opts: RunOptions, mut shutdown: watch::Receiver<bool>) -> anyhow::Result<()> {
+    let cfg = load_config(&opts)?;
+    let engine = Engine::build(cfg.clone())?;
+    for w in &engine.warnings {
+        tracing::warn!("{w}");
+    }
+    let rt = Runtime::new(engine);
+    let (bound, _servers) = crate::server::start(&cfg.listen.addresses, rt.clone())?;
+    *rt.listen.write() = bound.clone();
+    let _proxy_servers = crate::server::start_proxy(&cfg.listen.proxy, rt.clone());
+
+    let daemon = Arc::new(Daemon {
+        config_path: opts.config_path.clone(),
+        rt: rt.clone(),
+        api_token: api_token(),
+        interceptors: Mutex::new(Vec::new()),
+        applied: Mutex::new(false),
+        wake: Notify::new(),
+        config_mtime: Mutex::new(mtime(&opts.config_path)),
+    });
+
+    if cfg.api.enabled {
+        let d = daemon.clone();
+        let addr = cfg.api.listen;
+        match tokio::net::TcpListener::bind(addr).await {
+            Ok(listener) => {
+                tracing::info!("control API and dashboard on http://{addr}/");
+                tokio::spawn(async move {
+                    if let Err(e) = axum::serve(listener, crate::api::router(d)).await {
+                        tracing::error!("API server stopped: {e}");
+                    }
+                });
+            }
+            Err(e) => {
+                tracing::error!("cannot start control API on {addr}: {e}");
+                rt.status.write().warnings.push(format!("control API unavailable on {addr}: {e}"));
+            }
+        }
+    }
+
+    // Network state first, so rule conditions and bypass targets are known before interception.
+    let own = bound.clone();
+    let mut snap = tokio::task::spawn_blocking(move || platform::os::collect_netstate(&own)).await.unwrap_or_default();
+    snap.collected_ms = now_ms();
+    rt.set_net(snap);
+
+    if !platform::os::is_elevated() && cfg.interception.mode != InterceptMode::None {
+        rt.status
+            .write()
+            .warnings
+            .push("not running as administrator/root: interception and browser policies need elevated rights".into());
+    }
+    {
+        let d = daemon.clone();
+        tokio::task::spawn_blocking(move || d.rebuild_interceptors()).await.ok();
+    }
+
+    if cfg.browsers.secure_dns == crate::config::SecureDnsPolicy::Disable {
+        let browsers: Vec<_> = cfg.browsers.browsers.iter().filter_map(|b| crate::browser::Browser::parse(b)).collect();
+        let opts = crate::browser::PolicyOptions {
+            disable_builtin_dns_client: cfg.browsers.disable_builtin_dns_client,
+            firefox_excluded_domains: None,
+        };
+        match tokio::task::spawn_blocking(move || crate::browser::disable_secure_dns(&browsers, &opts)).await {
+            Ok(Ok(actions)) => actions.iter().for_each(|a| tracing::info!("browsers: {a}")),
+            Ok(Err(e)) => rt.status.write().warnings.push(format!("browser policies: {e}")),
+            Err(_) => {}
+        }
+    }
+
+    // Watchdog: network state, interception layers, self-test, config file changes.
+    {
+        let d = daemon.clone();
+        tokio::spawn(async move {
+            let mut last_net = Instant::now() - Duration::from_secs(3600);
+            let mut last_selftest = Instant::now() - Duration::from_secs(3600);
+            loop {
+                let cfg = d.rt.config();
+                let interval = Duration::from_secs(cfg.interception.watchdog_interval_secs.clamp(1, 300));
+                if last_net.elapsed() >= Duration::from_secs(15) {
+                    let own = d.rt.listen.read().clone();
+                    if let Ok(mut snap) =
+                        tokio::task::spawn_blocking(move || platform::os::collect_netstate(&own)).await
+                    {
+                        snap.collected_ms = now_ms();
+                        let prev = d.rt.net();
+                        let changed = prev.interfaces != snap.interfaces || prev.system_dns != snap.system_dns;
+                        d.rt.set_net(snap);
+                        if changed && prev.collected_ms != 0 {
+                            // Answers can differ per network (VPN up/down): start clean.
+                            tracing::info!("network change detected");
+                            d.rt.cache.flush();
+                        }
+                    }
+                    last_net = Instant::now();
+                }
+                let d2 = d.clone();
+                let changed = tokio::task::spawn_blocking(move || d2.watchdog_pass()).await.unwrap_or(false);
+                if changed && cfg.interception.flush_os_cache {
+                    let _ = tokio::task::spawn_blocking(platform::os::flush_os_cache).await;
+                    last_selftest = Instant::now() - Duration::from_secs(3600);
+                }
+                let (paused, _) = d.rt.pause_state();
+                let st_interval = Duration::from_secs(cfg.interception.selftest_interval_secs.clamp(5, 3600));
+                if cfg.interception.mode == InterceptMode::None || paused {
+                    let mut st = d.rt.status.write();
+                    st.selftest_ok = None;
+                    st.selftest_detail =
+                        if paused { "paused".into() } else { "interception disabled (mode = none)".into() };
+                } else if last_selftest.elapsed() >= st_interval {
+                    // Give freshly applied layers a moment before testing them.
+                    if changed {
+                        tokio::time::sleep(Duration::from_millis(500)).await;
+                    }
+                    if let Ok((ok, detail)) = tokio::task::spawn_blocking(selftest_once).await {
+                        let mut st = d.rt.status.write();
+                        if st.selftest_ok != Some(ok) {
+                            if ok {
+                                tracing::info!("self-test passed: {detail}");
+                            } else {
+                                tracing::warn!("self-test failed: {detail}");
+                            }
+                        }
+                        st.selftest_ok = Some(ok);
+                        st.selftest_ms = Some(now_ms());
+                        st.selftest_detail = detail;
+                    }
+                    last_selftest = Instant::now();
+                }
+                // Config file edited by hand?
+                let current = mtime(&d.config_path);
+                let known = *d.config_mtime.lock();
+                if current.is_some() && current != known {
+                    *d.config_mtime.lock() = current;
+                    let d3 = d.clone();
+                    match tokio::task::spawn_blocking(move || d3.reload()).await {
+                        Ok(Ok(_)) => {}
+                        Ok(Err(e)) => tracing::error!("config change ignored: {e}"),
+                        Err(_) => {}
+                    }
+                }
+                tokio::select! {
+                    _ = tokio::time::sleep(interval) => {}
+                    _ = d.wake.notified() => {}
+                }
+            }
+        });
+    }
+
+    // Health probes.
+    {
+        let d = daemon.clone();
+        tokio::spawn(async move {
+            loop {
+                d.check_all().await;
+                let secs = d.rt.config().health.interval_secs.clamp(5, 3600);
+                tokio::time::sleep(Duration::from_secs(secs)).await;
+            }
+        });
+    }
+
+    tracing::info!("ItsAlwaysDNS {} running (config {})", env!("CARGO_PKG_VERSION"), opts.config_path.display());
+    while !*shutdown.borrow() {
+        if shutdown.changed().await.is_err() {
+            break;
+        }
+    }
+    tracing::info!("shutting down");
+    let d = daemon.clone();
+    tokio::task::spawn_blocking(move || d.teardown()).await.ok();
+    Ok(())
+}

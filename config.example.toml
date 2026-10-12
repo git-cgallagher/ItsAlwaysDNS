@@ -1,0 +1,130 @@
+# ItsAlwaysDNS configuration
+#
+# Queries are matched against [[rule]] entries from top to bottom; the first match wins.
+# Anything that matches no rule goes to `defaults.fallback` ("system" = whatever DNS the
+# OS / VPN would have used without ItsAlwaysDNS).
+#
+# Edit this file, then use "Reload config" in the menu bar app (or `itsalwaysdns reload`).
+
+[listen]
+# Local DNS service. Interception (below) steers the OS resolver here.
+# Default: 127.0.0.1/::1 port 53535 (port 53 on Windows, where NRPT requires it).
+# addresses = ["127.0.0.1:53535", "[::1]:53535"]
+# macOS: where the DNS-proxy system extension hands over flows (macos/DNSProxyExtension).
+# Default 127.0.0.1:53536 on macOS, none elsewhere. Loopback only.
+# proxy = ["127.0.0.1:53536"]
+
+[interception]
+# auto | pf | supplemental | resolver-files | override | nrpt | adapter | resolved | none
+#   macOS auto = pf (captures all port-53 traffic, like YogaDNS on Windows)
+#   Windows auto = nrpt (per-domain policy rules)
+#   Linux auto = resolved (systemd-resolved routing domains)
+mode = "auto"
+watchdog_interval_secs = 5
+selftest_interval_secs = 30
+
+[defaults]
+fallback = "system"
+block_mode = "zero"          # zero (0.0.0.0 / ::) | nxdomain | refused | nodata | drop
+timeout_ms = 2500
+
+[cache]
+enabled = true
+max_entries = 20000
+
+[health]
+interval_secs = 30
+timeout_ms = 2000
+
+[api]
+listen = "127.0.0.1:5380"
+
+[browsers]
+# "disable" writes browser policies that turn off Secure DNS (DNS-over-HTTPS), which would
+# otherwise bypass ItsAlwaysDNS entirely. "unmanaged" leaves browsers alone.
+secure_dns = "unmanaged"
+browsers = ["chrome", "edge", "brave", "chromium", "firefox"]
+
+# ---------------------------------------------------------------------------------------
+# Upstream DNS servers. `probe` is what the health check resolves; it defaults to the SOA
+# of the first domain routed to the server.
+
+[[server]]
+name = "lab"
+address = "10.0.10.53"
+description = "Lab network DNS"
+
+[[server]]
+name = "staging"
+address = "10.0.20.53"
+description = "Staging network DNS"
+
+# Encrypted upstream examples:
+# [[server]]
+# name = "cloudflare-doh"
+# address = "https://cloudflare-dns.com/dns-query"
+# bootstrap = ["1.1.1.1", "1.0.0.1"]
+#
+# [[server]]
+# name = "quad9-dot"
+# address = "tls://dns.quad9.net"
+# bootstrap = ["9.9.9.9"]
+# pins = ["<hex sha256 of a certificate's TBS>"]   # optional certificate pinning
+#
+# [[server]]
+# name = "adguard-doq"
+# address = "quic://dns.adguard-dns.com"           # DNS-over-QUIC
+# bootstrap = ["94.140.14.14"]
+#
+# [[server]]
+# name = "quad9-dnscrypt"                          # any sdns:// stamp works as an address
+# address = "sdns://AQMAAAAAAAAADDkuOS45Ljk6ODQ0MyBnyEe4yHWM0SAkVUO-dWdG3zTfHYTAC4xHA2jfgh2GPhkyLmRuc2NyeXB0LWNlcnQucXVhZDkubmV0"
+# relays = ["<relay sdns:// stamp or ip:port>"]  # anonymized DNSCrypt (random relay per query)
+# force_tcp = false
+#
+# Lab servers with self-signed certificates: tls_insecure = true (optionally with pins).
+# Reach a LAN-only server even on a full-tunnel VPN: interface = "en0".
+
+# Pools group servers with a selection strategy:
+# failover | round-robin | random | fastest | race
+# [[pool]]
+# name = "staging-pool"
+# servers = ["staging", "<a second staging DNS server>"]
+# strategy = "failover"
+
+# ---------------------------------------------------------------------------------------
+# Rules. Patterns:
+#   example.com        the domain and every subdomain
+#   *.example.com      the same (YogaDNS style)
+#   =host.example.com  exactly this name
+#   api-*.example.com  glob (* matches any characters, including dots)
+#   /^db\d+\.lab\./    regular expression
+#   *                  everything
+
+[[rule]]
+# Domains the VPN's own DNS already resolves can be pinned to that path explicitly.
+# Bypass = the query continues to the server macOS chose.
+name = "Corporate (VPN DNS)"
+domains = ["corp.example"]
+action = "bypass"
+
+[[rule]]
+name = "Lab"
+domains = ["lab.example"]
+target = "lab"
+
+[[rule]]
+name = "Staging"
+domains = ["staging.example"]
+target = "staging"
+
+# [[rule]]
+# name = "Pin a host"
+# domains = ["=api.local.test"]
+# action = "answer"
+# answers = ["A 127.0.0.1"]
+#
+# [[rule]]
+# name = "Block telemetry"
+# domains = ["telemetry.example.com"]
+# action = "block"

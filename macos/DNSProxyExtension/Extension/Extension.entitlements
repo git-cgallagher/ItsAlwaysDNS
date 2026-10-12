@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- @PLACEHOLDERS@ are filled in by build.sh. Must be a subset of what the extension's
+     Developer ID provisioning profile grants. -->
+<plist version="1.0">
+<dict>
+	<key>com.apple.application-identifier</key>
+	<string>@TEAM_ID@.@EXT_ID@</string>
+	<key>com.apple.developer.team-identifier</key>
+	<string>@TEAM_ID@</string>
+	<key>com.apple.developer.networking.networkextension</key>
+	<array>
+		<string>dns-proxy-systemextension</string>
+	</array>
+	<!-- NEMachServiceName in Info.plist must start with one of these groups. -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>@TEAM_ID@.@APP_GROUP@</string>
+	</array>
+	<!-- Network Extension providers must be sandboxed, system extensions included. -->
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<!-- Outgoing sockets: to the daemon on loopback, and straight to DNS servers. -->
+	<key>com.apple.security.network.client</key>
+	<true/>
+</dict>
+</plist>

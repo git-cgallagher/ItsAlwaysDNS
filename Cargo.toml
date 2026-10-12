@@ -1,0 +1,87 @@
+[package]
+name = "itsalwaysdns"
+version = "0.1.0"
+edition = "2024"
+description = "Per-domain DNS routing for developers on full-tunnel VPNs"
+license-file = "LICENSE"
+publish = false
+
+[features]
+default = ["tls", "quic", "tray"]
+# DNS-over-TLS / DNS-over-HTTPS upstreams (pulls in rustls + ring, which needs a C compiler).
+tls = ["dep:rustls", "dep:tokio-rustls", "dep:rustls-platform-verifier", "dep:webpki-roots"]
+# DNS-over-QUIC upstreams (RFC 9250).
+quic = ["tls", "dep:quinn"]
+# Menu bar / system tray companion app (itsalwaysdns-tray).
+tray = ["dep:tray-icon", "dep:tao"]
+
+[[bin]]
+name = "itsalwaysdns"
+path = "src/main.rs"
+
+[[bin]]
+name = "itsalwaysdns-tray"
+path = "src/bin/tray.rs"
+required-features = ["tray"]
+
+[dependencies]
+anyhow = "1.0.104"
+axum = "0.8.9"
+base64 = "0.23.1"
+bytes = "1.12.1"
+clap = { version = "4.6.7", features = ["derive"] }
+crypto_box = { version = "0.9.1", features = ["salsa20", "chacha20"] }
+ed25519-dalek = "3.0.0"
+h2 = "0.4.20"
+hex = "0.4.3"
+hickory-proto = "0.26.3"
+http = "1.5.0"
+parking_lot = "0.12.5"
+rand = "0.10.3"
+regex = "1.13.1"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.0"
+socket2 = { version = "0.6.5", features = ["all"] }
+thiserror = "2.0.21"
+tokio = { version = "1.53.2", features = ["full"] }
+toml = "1.1.8"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+rustls = { version = "0.23.45", default-features = false, features = ["ring", "std", "logging", "tls12"], optional = true }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "logging", "tls12"], optional = true }
+rustls-platform-verifier = { version = "0.7.1", optional = true }
+webpki-roots = { version = "1.0.9", optional = true }
+
+tao = { version = "0.37.1", optional = true }
+tray-icon = { version = "0.26.1", optional = true }
+quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring", "log"], optional = true }
+
+[target."cfg(unix)".dependencies]
+libc = "0.2.190"
+
+[target."cfg(windows)".dependencies]
+windows-service = "0.8.1"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Networking_WinSock",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Security",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10.1"
+system-configuration-sys = "0.6.0"
+
+[dev-dependencies]
+rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "pem", "ring"] }
+tempfile = "3.27.0"
+
+[profile.release]
+lto = "thin"
+strip = true
+codegen-units = 4

@@ -1,0 +1,52 @@
+name: Bug report
+description: Something doesn't work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Replace real domains, DNS servers and tokens with placeholders such as `lab.example` and `10.0.10.53`.
+        If DNS is broken on your machine right now, run `sudo itsalwaysdns panic` to remove every redirection.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `itsalwaysdns --version`, or the commit you built.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [macOS, Windows, Linux]
+    validations:
+      required: true
+  - type: input
+    id: os-version
+    attributes:
+      label: OS version, and VPN client if you use one
+      placeholder: macOS 26.1, GlobalProtect 6.3
+  - type: textarea
+    id: config
+    attributes:
+      label: Relevant config
+      description: The servers, rules and interception mode involved, with placeholders.
+      render: toml
+  - type: textarea
+    id: output
+    attributes:
+      label: Diagnostics
+      description: Output of `sudo itsalwaysdns doctor` and `itsalwaysdns status`, with private details replaced.
+      render: text

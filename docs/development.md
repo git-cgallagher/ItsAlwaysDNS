@@ -60,6 +60,8 @@ cargo run -- --config dev.toml status
 ```
 
 ## Dependency advisories
+Dependabot (`.github/dependabot.yml`) proposes updates every week: minor and patch versions together, and major versions and `rustls` separately.
+
 Check `Cargo.lock` against the [RustSec advisory database](https://rustsec.org/) with `cargo audit` (`cargo install cargo-audit`). Known findings with no upgrade available yet:
 
 | Crate | Advisory | Why it stays |

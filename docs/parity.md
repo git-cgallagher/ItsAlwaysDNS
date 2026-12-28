@@ -23,7 +23,7 @@ This matrix maps every item in the clean-room spec (`docs/clean-room/yogadns-fun
 | IC-09 | Captive-portal detection | ❌ | Use Pause (tray or `itsalwaysdns pause 15`) while logging in. |
 | IC-10 | Intercept third-party injected packets | — | Windows-driver specific. |
 | IC-11 | DNS suffix awareness | ✅ | `[rule.when] dns_suffix`. |
-| IC-12 | Clean install and uninstall | ✅ | `install` / `uninstall`. `panic` removes every redirection. A guardian process removes pf rules if the daemon dies. |
+| IC-12 | Clean install and uninstall | ✅ | `install` / `uninstall`. `panic` removes every redirection and keeps the daemon paused until `resume` or `install`. A guardian process removes pf rules if the daemon dies. |
 
 ## Upstream servers
 | ID | Feature | Status | ItsAlwaysDNS |

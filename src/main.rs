@@ -243,6 +243,7 @@ fn run_cli(cmd: Cmd, config_path: PathBuf) -> anyhow::Result<()> {
         }
         Cmd::Install { no_tray } => {
             require_admin("install")?;
+            let _ = std::fs::remove_file(platform::panic_marker());
             let exe = std::env::current_exe()?;
             let tray = (!no_tray).then(|| tray_binary_next_to(&exe)).flatten();
             let actions = platform::os::service_install(&platform::ServiceOptions {
@@ -261,14 +262,25 @@ fn run_cli(cmd: Cmd, config_path: PathBuf) -> anyhow::Result<()> {
         }
         Cmd::Panic => {
             require_admin("panic")?;
+            // A running daemon would re-apply its layers on the next watchdog pass, so leave a
+            // marker that keeps it paused, then clean up (twice: a pass may be mid-apply).
+            let marker = platform::panic_marker();
+            if let Some(dir) = marker.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            std::fs::write(&marker, format!("{}\n", itsalwaysdns::querylog::now_ms()))?;
             let actions = platform::os::cleanup_all();
             if actions.is_empty() {
                 println!("Nothing to clean up.");
             } else {
                 print_actions(&actions);
             }
+            std::thread::sleep(std::time::Duration::from_secs(6));
+            let _ = platform::os::cleanup_all();
             let _ = platform::os::flush_os_cache();
-            println!("System DNS is back to normal. Restart the service with `itsalwaysdns install` when ready.");
+            println!(
+                "System DNS is back to normal. ItsAlwaysDNS stays paused until `itsalwaysdns resume` (or `install`)."
+            );
             Ok(())
         }
         Cmd::Status => print_status(&client(&config_path)?),

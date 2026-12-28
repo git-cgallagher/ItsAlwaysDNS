@@ -14,6 +14,7 @@
 | `src/proxyproto.rs` | Header the macOS DNS-proxy extension puts in front of each flow (original server, pid) |
 | `macos/DNSProxyExtension/` | Swift `NEDNSProxyProvider` system extension and host app (spike; built on a Mac with `build.sh`) |
 | `src/daemon.rs` | Daemon lifecycle: interception watchdog, self-test, health loop, config hot-reload |
+| `src/guard.rs` | Loop guards: port-53 hijack probe, in-flight caps, capture suspension (fail-open) |
 | `src/api.rs` | Loopback control API and embedded dashboard (`web/`) |
 | `src/client.rs` | Blocking API client (CLI, tray) |
 | `src/platform/` | OS backends (`macos/`, `windows/`, `linux/`). Pure parsers and generators (`macos_parse.rs`, `pfrules.rs`) are compiled on every OS so they're tested everywhere. |
@@ -42,6 +43,7 @@ The `tls` feature needs a C cross-compiler for the target (`ring`), so cross-che
 - Unit tests sit next to the code.
 - `tests/engine.rs` runs real listeners against fake upstream DNS servers on loopback. It covers routing, bypass, block, answers, the cache, pool failover, TCP fallback, rejecting unsigned answers, pause, the self-test and DDR.
 - `tests/api.rs` covers API token, admin token and Host checks plus the main endpoints over HTTP.
+- `tests/engine.rs::hijacking_upstream_loop_is_bounded` reproduces the GlobalProtect loop: the fake lab server re-sends every query back to the daemon. The in-flight cap (`src/guard.rs`) must end it with SERVFAIL. The test fails if the cap is removed.
 - `tests/dnsproxy.rs` covers the DNS-proxy listener: routing and bypass to the header's original server over UDP and TCP, the loop guard, and ignoring unframed traffic.
 - The DNSCrypt client is tested against an in-process DNSCrypt responder, and was verified live against Quad9 (`sdns://AQMAAAAAAAAADDkuOS45Ljk6ODQ0MyBnyEe4yHWM0SAkVUO-dWdG3zTfHYTAC4xHA2jfgh2GPhkyLmRuc2NyeXB0LWNlcnQucXVhZDkubmV0`).
 

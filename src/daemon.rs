@@ -30,6 +30,8 @@ pub struct Daemon {
     pub admin_token: String,
     interceptors: Mutex<Vec<Box<dyn Interceptor>>>,
     applied: Mutex<bool>,
+    /// True while a suspension has the capture layer (pf) removed.
+    capture_removed: Mutex<bool>,
     wake: Notify,
     config_mtime: Mutex<Option<SystemTime>>,
 }
@@ -45,6 +47,7 @@ impl Daemon {
             admin_token,
             interceptors: Mutex::new(Vec::new()),
             applied: Mutex::new(false),
+            capture_removed: Mutex::new(false),
             wake: Notify::new(),
         })
     }
@@ -97,6 +100,7 @@ impl Daemon {
     }
 
     pub fn resume(&self) {
+        let _ = std::fs::remove_file(platform::panic_marker());
         self.rt.resume();
         self.wake.notify_one();
     }
@@ -172,6 +176,11 @@ impl Daemon {
             platform::resolve_auto(cfg.interception.mode).iter().map(|m| m.as_str()).collect::<Vec<_>>().join("+");
     }
 
+    /// True when a configured layer captures all DNS traffic (pf), rather than routing per domain.
+    fn captures(&self) -> bool {
+        self.interceptors.lock().iter().any(|i| !i.per_domain())
+    }
+
     /// One watchdog pass: honor pause, (re)apply interception layers, record their status.
     fn watchdog_pass(&self) -> bool {
         let (paused, until) = self.rt.pause_state();
@@ -196,7 +205,27 @@ impl Daemon {
             }
         } else {
             let mut all_ok = true;
+            let suspended = self.rt.capture_suspension.active();
             for i in list.iter() {
+                if let Some(reason) = suspended.as_deref().filter(|_| !i.per_domain()) {
+                    if !*self.capture_removed.lock() {
+                        if let Err(e) = i.remove() {
+                            tracing::warn!("suspending {}: {e}", i.name());
+                        }
+                        *self.capture_removed.lock() = true;
+                        changed = true;
+                        tracing::error!("{} suspended: {reason}", i.name());
+                    }
+                    layers.push(LayerStatus {
+                        name: i.name().into(),
+                        active: false,
+                        detail: format!("suspended: {reason}"),
+                    });
+                    continue;
+                }
+                if !i.per_domain() && std::mem::take(&mut *self.capture_removed.lock()) {
+                    tracing::info!("{} suspension ended; re-applying", i.name());
+                }
                 let needs = if *self.applied.lock() {
                     match i.check(&plan) {
                         Ok(None) => None,
@@ -399,6 +428,7 @@ pub async fn run(opts: RunOptions, mut shutdown: watch::Receiver<bool>) -> anyho
         admin_token: admin_token(),
         interceptors: Mutex::new(Vec::new()),
         applied: Mutex::new(false),
+        capture_removed: Mutex::new(false),
         wake: Notify::new(),
         config_mtime: Mutex::new(mtime(&opts.config_path)),
     });
@@ -458,8 +488,52 @@ pub async fn run(opts: RunOptions, mut shutdown: watch::Receiver<bool>) -> anyho
         tokio::spawn(async move {
             let mut last_net = Instant::now() - Duration::from_secs(3600);
             let mut last_selftest = Instant::now() - Duration::from_secs(3600);
+            let mut last_probe = Instant::now() - Duration::from_secs(3600);
+            let mut selftest_failures = 0u32;
+            let mut fail_open_trips = 0u32;
+            let mut was_suspended = false;
             loop {
                 let cfg = d.rt.config();
+                // `itsalwaysdns panic` leaves a marker: stay out of the way until resume/install.
+                if platform::panic_marker().exists() && !d.rt.pause_state().0 {
+                    tracing::warn!("disabled by `itsalwaysdns panic`; run `itsalwaysdns resume` to route again");
+                    d.rt.pause(None);
+                }
+                // Something intercepting every port-53 flow (ours included) turns pf into a loop.
+                // Probe before (re)applying the capture layer and on every self-test interval.
+                // A suspension that just ended must be followed by a fresh probe before this
+                // iteration's watchdog pass re-applies pf, or a hijack would get one interval of pf.
+                let suspended_now = d.rt.capture_suspension.active().is_some();
+                if was_suspended && !suspended_now {
+                    last_probe = Instant::now() - Duration::from_secs(3600);
+                }
+                was_suspended = suspended_now;
+                let captures = d.captures();
+                if captures
+                    && !d.rt.pause_state().0
+                    && last_probe.elapsed()
+                        >= Duration::from_secs(cfg.interception.selftest_interval_secs.clamp(5, 3600))
+                {
+                    let echoes = d.rt.probe_echoes.load(std::sync::atomic::Ordering::Relaxed);
+                    let found =
+                        crate::guard::hijack_probe(crate::guard::HIJACK_PROBE_TARGET, Duration::from_millis(1500))
+                            .await;
+                    let echoed = d.rt.probe_echoes.load(std::sync::atomic::Ordering::Relaxed) > echoes;
+                    if let Some(detail) =
+                        found.or_else(|| echoed.then(|| "the daemon's own probe query came back to it".to_string()))
+                    {
+                        let hold = Duration::from_secs(cfg.interception.selftest_interval_secs.clamp(5, 3600))
+                            .as_millis() as u64
+                            * 3;
+                        d.rt.capture_suspension.suspend(hold.max(60_000), format!("DNS hijack detected: {detail}"));
+                        let mut st = d.rt.status.write();
+                        st.warnings.retain(|w| !w.starts_with("hijack:"));
+                        st.warnings.push(format!("hijack: {detail}. pf capture is off; see `itsalwaysdns doctor`."));
+                    } else {
+                        d.rt.status.write().warnings.retain(|w| !w.starts_with("hijack:"));
+                    }
+                    last_probe = Instant::now();
+                }
                 let interval = Duration::from_secs(cfg.interception.watchdog_interval_secs.clamp(1, 300));
                 if last_net.elapsed() >= Duration::from_secs(15) {
                     let own = d.rt.listen.read().clone();
@@ -491,7 +565,9 @@ pub async fn run(opts: RunOptions, mut shutdown: watch::Receiver<bool>) -> anyho
                     st.selftest_ok = None;
                     st.selftest_detail =
                         if paused { "paused".into() } else { "interception disabled (mode = none)".into() };
-                } else if last_selftest.elapsed() >= st_interval {
+                } else if last_selftest.elapsed() >= st_interval
+                    || (selftest_failures > 0 && last_selftest.elapsed() >= interval)
+                {
                     // Give freshly applied layers a moment before testing them.
                     if changed {
                         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -508,6 +584,26 @@ pub async fn run(opts: RunOptions, mut shutdown: watch::Receiver<bool>) -> anyho
                         st.selftest_ok = Some(ok);
                         st.selftest_ms = Some(now_ms());
                         st.selftest_detail = detail;
+                        drop(st);
+                        // Never hold a capture layer while the canary cannot reach us: fail open
+                        // to the system's DNS, then retry with exponential back-off.
+                        let capturing = captures && d.rt.capture_suspension.active().is_none();
+                        if ok {
+                            selftest_failures = 0;
+                            fail_open_trips = 0;
+                        } else if capturing {
+                            selftest_failures += 1;
+                            if selftest_failures >= 3 {
+                                fail_open_trips += 1;
+                                let mins = 1u64 << (fail_open_trips - 1).min(5);
+                                d.rt.capture_suspension.suspend(
+                                    mins * 60_000,
+                                    format!("self-test failed {selftest_failures} times in a row with pf on; retrying in {mins} min"),
+                                );
+                                selftest_failures = 0;
+                                d.poke();
+                            }
+                        }
                     }
                     last_selftest = Instant::now();
                 }

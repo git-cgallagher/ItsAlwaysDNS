@@ -252,3 +252,69 @@ fn starter_config_routes_example_zones() {
     let (idx, _) = engine.select(&dns::parse_query(&raw).unwrap(), &snap);
     assert!(idx.is_none());
 }
+
+/// A system-wide DNS proxy (GlobalProtect with Prisma Access) captures the daemon's own upstream
+/// queries and re-sends them, and pf hands them back to the daemon: a loop. The fake "lab server"
+/// here does exactly that. The in-flight cap must end it quickly and leave nothing outstanding.
+#[tokio::test]
+async fn hijacking_upstream_loop_is_bounded() {
+    use std::sync::atomic::Ordering;
+    use std::time::{Duration, Instant};
+    use tokio::net::UdpSocket;
+
+    let hijacker = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+    let hijack_addr = hijacker.local_addr().unwrap();
+    let daemon_addr: Arc<parking_lot::Mutex<Option<SocketAddr>>> = Default::default();
+    {
+        let (hijacker, daemon_addr) = (hijacker.clone(), daemon_addr.clone());
+        tokio::spawn(async move {
+            let mut buf = [0u8; 4096];
+            while let Ok((n, peer)) = hijacker.recv_from(&mut buf).await {
+                let msg = buf[..n].to_vec();
+                let (hijacker, target) = (hijacker.clone(), daemon_addr.lock().unwrap());
+                tokio::spawn(async move {
+                    // Re-send the captured query to the daemon, relay its answer back.
+                    let s = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+                    s.send_to(&msg, target).await.unwrap();
+                    let mut b = [0u8; 4096];
+                    if let Ok(Ok(m)) = tokio::time::timeout(Duration::from_secs(5), s.recv(&mut b)).await {
+                        let _ = hijacker.send_to(&b[..m], peer).await;
+                    }
+                });
+            }
+        });
+    }
+    let toml = format!(
+        r#"
+        [defaults]
+        timeout_ms = 2000
+
+        [[server]]
+        name = "lab"
+        address = "{hijack_addr}"
+
+        [[rule]]
+        domains = ["lab.example"]
+        target = "lab"
+        "#
+    );
+    let (rt, dns_addr) = start(&toml).await;
+    *daemon_addr.lock() = Some(dns_addr);
+
+    let t = Instant::now();
+    let r = query(dns_addr, "db.lab.example", dns::TYPE_A).await.unwrap();
+    assert_eq!(dns::rcode(&r), Some(dns::RCODE_SERVFAIL));
+    assert!(t.elapsed() < Duration::from_secs(3), "the loop must be cut short, took {:?}", t.elapsed());
+    let total = rt.stats.total.load(Ordering::Relaxed);
+    assert!(total <= itsalwaysdns::guard::MAX_SAME_QUESTION as u64 + 2, "{total} queries: the loop ran away");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(rt.inflight.total(), 0);
+    assert!(
+        rt.log.query(&Default::default()).iter().any(|e| e.error.as_deref().is_some_and(|x| x.contains("DNS loop")))
+    );
+
+    // The daemon's hijack probe, handed back to it, is refused at once and counted.
+    let r = query(dns_addr, "abc123.hijack-probe.itsalwaysdns.internal", dns::TYPE_A).await.unwrap();
+    assert_eq!(dns::rcode(&r), Some(dns::RCODE_REFUSED));
+    assert_eq!(rt.probe_echoes.load(Ordering::Relaxed), 1);
+}

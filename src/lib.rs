@@ -8,6 +8,7 @@ pub mod config;
 pub mod daemon;
 pub mod dns;
 pub mod engine;
+pub mod guard;
 pub mod health;
 pub mod netstate;
 pub mod platform;

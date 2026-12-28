@@ -2,3 +2,9 @@
 /dist
 # Site-specific configuration (real zones and DNS servers) stays out of the repository.
 /config.local.toml
+
+# Minimal /etc/resolver tool: real zones stay out of git (the .example is committed)
+/contrib/split-resolver/split-resolver.conf
+
+# Private notes, never committed
+/local/

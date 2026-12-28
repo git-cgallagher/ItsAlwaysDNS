@@ -14,7 +14,10 @@ ItsAlwaysDNS doesn't depend on the resolver choosing correctly. In `auto` mode i
 - If the daemon dies with pf rules loaded, a **guardian** child process removes them immediately, and launchd restarts the daemon.
 - The daemon re-checks its layers every 5 seconds. If something flushed pf or disabled it, the rules and pf are restored.
 - **Never** edits `/etc/pf.conf`. Rules live in the `com.apple/itsalwaysdns` anchor, which the stock pf.conf already evaluates.
-- `sudo itsalwaysdns panic` removes every redirection by hand.
+- `sudo itsalwaysdns panic` removes every redirection by hand and leaves a marker that keeps a running daemon paused until `itsalwaysdns resume` (or `install`). Before this marker existed, the watchdog re-applied pf within 5 seconds of a `panic`.
+- **Hijack guard.** Before applying pf, and on every self-test interval, the daemon sends a query to `198.51.100.7:53`, a documentation address where no DNS server exists. If anything answers, a program on the Mac (GlobalProtect's DNS proxy with Prisma Access, for example) intercepts *every* port-53 flow, including the daemon's own upstream queries. pf would then loop, so the daemon suspends pf and warns.
+- **Fail-open.** If the self-test fails 3 times in a row while pf is on, pf is suspended (1 minute, doubling up to 32 minutes) and DNS goes to the system's resolver.
+- **Loop cap.** At most 8 identical and 512 total upstream queries can be outstanding; extra ones get SERVFAIL instead of exhausting file descriptors.
 - **Pause** (menu bar or `itsalwaysdns pause 15`) removes interception and sends all DNS to the system resolver, for example while logging in to a captive portal.
 - Encrypted-DNS discovery queries (`_dns.resolver.arpa`) get an empty answer, so macOS can't silently switch to DNS-over-HTTPS and skip the routing.
 
@@ -61,9 +64,16 @@ Files:
 | `GP_SCOPED` | GlobalProtect scopes lookups to its own resolver | `auto` or `pf` mode is required. |
 | `GP_DNSPROXY` | GlobalProtect re-sends DNS from its own process | pf still catches the re-sent packets. Keep `auto`. |
 | `PF_BLOCKED` | pf can't redirect (`set skip on lo0`, anchors not evaluated, conflicting anchors) | Fix the reported item, or try `mode = "override"` (experimental). |
-| `GP_INPROCESS?` | No DNS packet for the lab name was ever seen: GlobalProtect answered it inside its extension | Nothing at the packet level can see these queries. See below. |
+| `DNS_HIJACK` | A query to `198.51.100.7:53` (where no server exists) was answered: something intercepts **every** port-53 flow on the Mac, the daemon's own included. Seen with GlobalProtect 6.2's system extension and Prisma Access. | pf mode cannot work (the daemon refuses it). No process can reach a lab DNS server on port 53. See below. |
+| `GP_INPROCESS?` | No DNS packet for the lab name was seen within 10 seconds: GlobalProtect answered it inside its extension | Nothing at the packet level can see these queries. See below. |
 | `ENCRYPTED_DNS` | A configuration profile enforces encrypted DNS or a DNS proxy | Ask IT. |
 | `TLD_REGRESSION` | macOS 26+ with routed domains under private TLDs (`.internal`, `.test`, …) | pf mode is unaffected. Per-domain resolvers may fail. |
+
+**If port 53 is hijacked (`DNS_HIJACK`)** the lab DNS servers are unreachable on port 53 from *any* program, `dig` included (`dig @198.51.100.7 www.apple.com` answering proves it). Two options:
+1. Prisma Access **"Resolve Internal Domains"**, as below. It is the one fix that needs nothing on the Mac.
+2. A relay in the lab that listens on a port other than 53 (port 54 was not intercepted in testing) and forwards to the lab DNS server. Point the server at it with `address = "<relay ip>:<port>"` and use `mode = "supplemental"`.
+
+The DNS-proxy extension below does not help here: macOS runs one DNS proxy provider at a time, and GlobalProtect holds that slot.
 
 **If GlobalProtect handles DNS in-process,** two options remain:
 1. Ask IT to add the lab and staging zones to Prisma Access **"Resolve Internal Domains"**, with your lab DNS servers as the resolvers. This fixes every OS with no client software, **but only if Prisma Access can reach those DNS servers**. Its DNS proxy sends the queries from the mobile-user pool's gateway address, so Prisma Access needs a route to the lab DNS servers, and their ACLs must allow the mobile-user pool. Check with `route -n get <lab DNS IP>` while connected: `utun…` means the traffic already goes through Prisma Access, so this can work; `en0` means the server is only reachable locally, so it can't.

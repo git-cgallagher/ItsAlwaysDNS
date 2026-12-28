@@ -58,3 +58,14 @@ listen = "127.0.0.1:5399"
 cargo run -- --config dev.toml run
 cargo run -- --config dev.toml status
 ```
+
+## Dependency advisories
+Check `Cargo.lock` against the [RustSec advisory database](https://rustsec.org/) with `cargo audit` (`cargo install cargo-audit`). Known findings with no upgrade available yet:
+
+| Crate | Advisory | Why it stays |
+|---|---|---|
+| `glib` 0.18 | RUSTSEC-2024-0429 | Held back by the GTK3 bindings used by the Linux tray |
+| `proc-macro-error` 1.0 | RUSTSEC-2024-0370 (unmaintained) | Build-time dependency of the same GTK3 bindings |
+| `curve25519-dalek` 4.1 | RUSTSEC-2026-0620 | Required by `crypto_box` 0.9. Affects Edwards/Ristretto arithmetic in nightly AVX-512 builds only; `crypto_box` key agreement uses X25519 |
+
+`rustls` is locked to 0.23.47 because 0.23.48 deprecates the `ring` provider's `default_provider()` that `src/upstream/tls.rs` uses.

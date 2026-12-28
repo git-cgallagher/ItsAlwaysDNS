@@ -411,6 +411,26 @@
     </div>
   </form>
 </dialog>
+
+<dialog id="adlg" class="dialog" aria-labelledby="adlg-title">
+  <form method="dialog">
+    <div class="dlg-head"><h2 id="adlg-title">Administrator access needed</h2></div>
+    <div class="dlg-body">
+      <p id="adlg-error" class="err-text" role="alert" hidden>That token was not accepted. It changes every time the service starts.</p>
+      <p>To change settings, run this in <span id="adlg-where">a terminal</span> and paste the token it prints:</p>
+      <pre id="adlg-cmd"></pre>
+      <label for="adlg-token">Admin token</label>
+      <input id="adlg-token" type="password" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="dlg-foot">
+      <span class="note">Kept until you close or reload this page.</span>
+      <div class="btn-row">
+        <button class="btn primary" value="ok">Continue</button>
+        <button class="btn" value="cancel" formnovalidate>Cancel</button>
+      </div>
+    </div>
+  </form>
+</dialog>
 <datalist id="dl-ifaces"></datalist>
 
 <script src="/app.js"></script>

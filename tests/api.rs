@@ -12,6 +12,7 @@ use itsalwaysdns::engine::{Engine, Runtime};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+const ADMIN: &str = "fedcba9876543210fedcba9876543210fedcba9876543210";
 const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef";
 
 async fn start_api(toml: &str) -> (SocketAddr, tempfile::TempDir) {
@@ -19,7 +20,7 @@ async fn start_api(toml: &str) -> (SocketAddr, tempfile::TempDir) {
     let path = dir.path().join("config.toml");
     std::fs::write(&path, toml).unwrap();
     let rt = Runtime::new(Engine::build(Config::parse(toml).unwrap()).unwrap());
-    let d = Daemon::detached(path, rt, TOKEN.into());
+    let d = Daemon::detached(path, rt, TOKEN.into(), ADMIN.into());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -37,7 +38,12 @@ async fn raw_http(addr: SocketAddr, req: String) -> String {
 }
 
 fn client(addr: SocketAddr) -> ApiClient {
-    ApiClient { addr, token: TOKEN.into(), timeout: std::time::Duration::from_secs(10) }
+    ApiClient {
+        addr,
+        token: TOKEN.into(),
+        admin_token: Some(ADMIN.into()),
+        timeout: std::time::Duration::from_secs(10),
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -104,6 +110,49 @@ async fn auth_host_and_endpoints() {
         assert_eq!(r["ok"], true);
         cfg = c.get("/api/rules").unwrap();
         assert_eq!(cfg[0]["name"], "Lab2");
+    })
+    .await
+    .unwrap();
+}
+
+/// The API token alone (readable by every local user) must not change config or policies.
+#[tokio::test(flavor = "multi_thread")]
+async fn changes_need_the_admin_token() {
+    let toml = "[api]\nlisten = \"127.0.0.1:0\"\n";
+    let (addr, dir) = start_api(toml).await;
+    tokio::task::spawn_blocking(move || {
+        let config = dir.path().join("config.toml");
+        for admin_token in [None, Some(TOKEN.to_string()), Some(String::new())] {
+            let c = ApiClient { admin_token, ..client(addr) };
+            c.get::<Value>("/api/config").unwrap();
+            c.get::<Value>("/api/config/json").unwrap();
+            c.post::<Value>("/api/pause", &json!({})).unwrap();
+            c.post::<Value>("/api/resume", &json!({})).unwrap();
+            for e in [
+                c.put_text::<Value>("/api/config", toml),
+                c.put_text::<Value>("/api/config/json", "{}"),
+                c.post::<Value>("/api/config/validate", &json!({})),
+                c.post::<Value>("/api/config/json/validate", &json!({})),
+                c.post::<Value>("/api/browsers/secure-dns", &json!({"disable": true, "browsers": []})),
+            ] {
+                let e = e.unwrap_err().to_string();
+                assert!(e.contains("HTTP 403") && e.contains("administrator"), "{e}");
+            }
+        }
+        // The admin token adds to the API token; it does not replace it.
+        let c = ApiClient { token: ADMIN.into(), ..client(addr) };
+        assert!(c.put_text::<Value>("/api/config", toml).unwrap_err().to_string().contains("HTTP 401"));
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), toml, "config untouched");
+
+        // Even an administrator cannot point the log file outside the log folder over the API.
+        let c = client(addr);
+        let target = dir.path().join("elsewhere.jsonl");
+        let bad = format!("{toml}[log]\nquery_log_file = '{}'\n", target.display());
+        let e = c.put_text::<Value>("/api/config", &bad).unwrap_err().to_string();
+        assert!(e.contains("HTTP 422") && e.contains("log.query_log_file"), "{e}");
+        assert!(!target.exists());
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), toml, "config untouched");
+        c.put_text::<Value>("/api/config", toml).unwrap();
     })
     .await
     .unwrap();

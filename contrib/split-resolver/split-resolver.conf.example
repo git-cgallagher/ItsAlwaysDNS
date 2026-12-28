@@ -1,0 +1,10 @@
+# split-resolver.conf — zones routed to lab DNS servers via /etc/resolver.
+# Copy to split-resolver.conf (gitignored) and put your real zones/servers here.
+#
+#   zone                server[,server2,...]    [port]
+# '#' starts a comment. Multiple servers = failover order. Port defaults to 53;
+# set it only if the DNS server listens on a non-53 port (e.g. a lab relay).
+
+lab.example           10.0.10.53
+staging.example       10.0.20.53,10.0.20.54
+# relaylab.example    10.9.9.9                5353

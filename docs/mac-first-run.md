@@ -3,7 +3,7 @@
 The macOS interception code (pf redirect, original-destination lookup, supplemental resolvers, guardian) compiles and is unit-tested. It has **not yet run on a real Mac with GlobalProtect**. Use this checklist the first time. Each step says what "good" looks like and what to capture if it isn't.
 
 Safety net throughout:
-- `sudo itsalwaysdns panic` removes every redirection.
+- `sudo itsalwaysdns panic` removes every redirection and keeps the daemon paused until `itsalwaysdns resume`.
 - `sudo itsalwaysdns uninstall` removes the service.
 - If the daemon dies, the guardian also removes the redirection on its own.
 
@@ -19,6 +19,7 @@ sudo dist/ItsAlwaysDNS/itsalwaysdns doctor -v --test-domain <one of your lab zon
 ```
 - The first section, "Classification", says how this Mac's GlobalProtect handles DNS (`GP_SCOPED`, `GP_LEGACY`, …).
 - "Live lookups" shows whether a lab-name lookup ever leaves as a normal DNS packet.
+- "Port 53 is hijacked" (`DNS_HIJACK`) means a program, typically GlobalProtect's DNS proxy with Prisma Access, answers every port-53 query on the Mac, ItsAlwaysDNS's own included. **Don't install in `auto`/`pf` mode**: the daemon now refuses pf there, but read the `DNS_HIJACK` row in `docs/macos.md` first. You can check by hand without root: `dig +time=2 @198.51.100.7 www.apple.com` must time out.
 - If the classification says `GP_INPROCESS?`, pf can't help on this Mac. Read the "If GlobalProtect handles DNS in-process" part of `docs/macos.md` before going further.
 
 ## 3. Install and configure
@@ -73,6 +74,16 @@ open "/Library/Application Support/ItsAlwaysDNS/ItsAlwaysDNS-SecureDNS.mobilecon
 ```bash
 sudo itsalwaysdns uninstall      # keeps the config
 ```
+
+## Gotchas learned on the first real run (macOS 26.5, GlobalProtect 6.2.4)
+- **GlobalProtect's system extension must be approved** for the real test. Unapproved (`systemextensionsctl list` shows `activated waiting for user`), GlobalProtect runs in legacy mode and `doctor` says `GP_LEGACY`.
+- **With the extension approved and Prisma Access, every port-53 flow was hijacked**, from every process, to any address (even `198.51.100.7`). The daemon's forwards were captured and re-sent by GlobalProtect, pf handed them back, and the loop exhausted file descriptors and broke all DNS. The daemon now detects this (`DNS_HIJACK`) and refuses pf; see `docs/macos.md`.
+- **`dscacheutil` takes 30 seconds** for many names under GlobalProtect's DNS proxy: the A answer arrives in ~50 ms, but no AAAA query ever leaves. That is GlobalProtect, not ItsAlwaysDNS; allow for it before blaming the daemon.
+- pktap truncates process names to 16 characters, so GlobalProtect's extension appears as `com.paloaltonetw`.
+- `doctor` classifies a Mac with GlobalProtect installed but disconnected as `UNKNOWN`.
+- `doctor`'s 10-second capture once came back empty under GlobalProtect. A longer manual capture (`sudo tcpdump -n -k INPD -i pktap,all port 53`) did see the lab lookup.
+- The hijack guard, the pf suspension and the lasting `panic` have tests but haven't been checked live. On the next install, run `doctor` first and keep `sudo itsalwaysdns panic` ready.
+- `sudo` has no terminal in agent shells: run the sudo steps in Terminal.
 
 ## What to send back if it misbehaves
 `doctor-before.txt`, `doctor-after.txt`, `log.txt`, the pf output above, and the last 100 lines of `daemon.log`. Those show which layer failed and why.

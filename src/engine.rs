@@ -12,6 +12,7 @@ use serde::Serialize;
 use crate::cache::{Cache, CacheKey};
 use crate::config::{Action, BlockMode, Config, RuleCondition, Strategy};
 use crate::dns::{self, Query, RData};
+use crate::guard::{self, InFlight, Suspension};
 use crate::health::{self, HealthStore};
 use crate::netstate::NetSnapshot;
 use crate::pool::Pool;
@@ -395,6 +396,12 @@ pub struct Runtime {
     pub listen: RwLock<Vec<SocketAddr>>,
     pub started: Instant,
     selftest_hits: Mutex<Vec<(String, u64)>>,
+    /// Outstanding upstream queries (loop/amplification guard).
+    pub inflight: InFlight,
+    /// While set, the daemon keeps its capture layer (pf) removed.
+    pub capture_suspension: Suspension,
+    /// Hijack probes that came back to our own listener.
+    pub probe_echoes: AtomicU64,
 }
 
 impl Runtime {
@@ -412,6 +419,9 @@ impl Runtime {
             listen: RwLock::new(cfg.listen.addresses.clone()),
             started: Instant::now(),
             selftest_hits: Mutex::new(Vec::new()),
+            inflight: InFlight::default(),
+            capture_suspension: Suspension::default(),
+            probe_echoes: AtomicU64::new(0),
             engine: RwLock::new(Arc::new(engine)),
         });
         rt.sync_health();
@@ -546,6 +556,17 @@ impl Runtime {
             return Some(self.finish(entry, &q, ctx, resp, started));
         }
 
+        // Our own hijack probe, handed back to us by something that intercepts port 53.
+        if guard::is_probe_name(name) {
+            self.probe_echoes.fetch_add(1, Ordering::Relaxed);
+            self.stats.blocked.fetch_add(1, Ordering::Relaxed);
+            let resp = dns::build_response(raw, &q, dns::RCODE_REFUSED, &[], 0, false);
+            entry.rule = "Hijack probe".into();
+            entry.action = "block".into();
+            entry.error = Some("the daemon's own probe came back: port 53 is intercepted".into());
+            return Some(self.finish(entry, &q, ctx, resp, started));
+        }
+
         if name == SELFTEST_SUFFIX || name.ends_with(&format!(".{SELFTEST_SUFFIX}")) {
             self.stats.selftest.fetch_add(1, Ordering::Relaxed);
             let nonce = name.split('.').next().unwrap_or("").to_string();
@@ -662,6 +683,15 @@ impl Runtime {
                     let resp = dns::build_response(raw, &q, dns::RCODE_SERVFAIL, &[], 0, false);
                     return Some(self.finish(entry, &q, ctx, resp, started));
                 }
+                let _inflight = match self.inflight.enter(&q.question.name, q.question.qtype) {
+                    Ok(g) => g,
+                    Err(why) => {
+                        self.stats.failed.fetch_add(1, Ordering::Relaxed);
+                        entry.error = Some(why);
+                        let resp = dns::build_response(raw, &q, dns::RCODE_SERVFAIL, &[], 0, false);
+                        return Some(self.finish(entry, &q, ctx, resp, started));
+                    }
+                };
                 let mut query = raw.to_vec();
                 if rule.reject_unsigned {
                     dns::set_ad(&mut query);

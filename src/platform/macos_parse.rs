@@ -191,31 +191,52 @@ pub fn parse_launchctl_state(text: &str) -> Option<String> {
     text.lines().find_map(|l| l.trim().strip_prefix("state = ").map(|v| v.trim().to_string()))
 }
 
-/// One pktap-annotated tcpdump line (`tcpdump -n -k NP -i pktap,all port 53`).
+/// One pktap-annotated tcpdump line (`tcpdump -n -k INPD -i pktap,all port 53`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PktapLine {
-    pub interface: String,
+    pub interface: Option<String>,
     pub process: Option<String>,
     pub outbound: bool,
     pub text: String,
 }
 
+/// Parses the metadata in parentheses, e.g. `(utun4, proc mDNSResponder:310, svc BE, out, so)`.
+/// Which fields appear depends on the `-k` flags and the macOS release (with `-k NP` macOS 26
+/// prints only `(proc mDNSResponder:467, eproc dscacheutil:65765)`), so every field is optional.
+/// Without a direction field, a packet sent to port 53 counts as outbound.
 pub fn parse_pktap_line(line: &str) -> Option<PktapLine> {
     let open = line.find('(')?;
     let close = line[open..].find(')')? + open;
     let meta = &line[open + 1..close];
-    let mut fields = meta.split(',').map(str::trim);
-    let interface = fields.next()?.to_string();
-    let mut process = None;
-    let mut outbound = false;
-    for f in fields {
+    let text = line[close + 1..].trim().to_string();
+    let (mut interface, mut process, mut direction) = (None, None, None);
+    for f in meta.split(',').map(str::trim) {
         if let Some(p) = f.strip_prefix("proc ") {
             process = Some(p.split(':').next().unwrap_or(p).to_string());
-        } else if f == "out" {
-            outbound = true;
+        } else if f == "out" || f == "in" {
+            direction = Some(f == "out");
+        } else if interface.is_none()
+            && !f.is_empty()
+            && !f.contains(' ')
+            && f.chars().all(|c| c.is_ascii_alphanumeric())
+        {
+            interface = Some(f.to_string());
         }
     }
-    Some(PktapLine { interface, process, outbound, text: line[close + 1..].trim().to_string() })
+    let outbound = direction.unwrap_or_else(|| {
+        text.split_once(" > ")
+            .and_then(|(_, rest)| rest.split_whitespace().next())
+            .is_some_and(|dst| dst.trim_end_matches(':').ends_with(".53"))
+    });
+    Some(PktapLine { interface, process, outbound, text })
+}
+
+/// True for a GlobalProtect process name as pktap prints it. pktap truncates names to 16
+/// characters, so the system extension `com.paloaltonetworks.GlobalProtect.client.extension`
+/// shows up as `com.paloaltonetw` (or `com.paloaltonet`).
+pub fn is_globalprotect_process(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.contains("globalprotect") || n.contains("pangp") || n.starts_with("com.paloalto")
 }
 
 #[cfg(test)]
@@ -326,9 +347,25 @@ bridge0: flags=8822<BROADCAST,SMART,SIMPLEX,MULTICAST> mtu 1500
             "12:00:00.1 (utun4, proc mDNSResponder:310, svc BE, out, so) IP 10.20.30.40.5000 > 10.10.0.53.53: 1+ A?",
         )
         .unwrap();
-        assert_eq!(p.interface, "utun4");
+        assert_eq!(p.interface.as_deref(), Some("utun4"));
         assert_eq!(p.process.as_deref(), Some("mDNSResponder"));
         assert!(p.outbound);
+        // macOS 26 output with `-k NP` (names and addresses replaced): no interface or direction fields.
+        let q = "11:51:54.109906 (proc mDNSResponder:467, eproc dscacheutil:65765) IP 10.8.0.5.55573 > 10.0.0.53.53: 40464+ A? x.lab.example. (49)";
+        let p = parse_pktap_line(q).unwrap();
+        assert_eq!(p.interface, None);
+        assert_eq!(p.process.as_deref(), Some("mDNSResponder"));
+        assert!(p.outbound);
+        let a = "11:51:54.154868 (proc mDNSResponder:467, eproc dscacheutil:65765) IP 10.0.0.53.53 > 10.8.0.5.55573: 40464 NXDomain 0/1/0 (124)";
+        assert!(!parse_pktap_line(a).unwrap().outbound);
+        let gp = "12:01:24.531594 (utun8, proc com.paloaltonet:67571, out) IP 10.8.0.5.63799 > 10.0.0.53.53: 39959+ A? x.lab.example. (42)";
+        let p = parse_pktap_line(gp).unwrap();
+        assert_eq!(p.interface.as_deref(), Some("utun8"));
+        assert!(p.outbound);
+        assert!(is_globalprotect_process(p.process.as_deref().unwrap()));
+        assert!(is_globalprotect_process("com.paloaltonetw"));
+        assert!(is_globalprotect_process("PanGPS"));
+        assert!(!is_globalprotect_process("mDNSResponder"));
     }
 }
 

@@ -14,6 +14,9 @@ Notable changes to ItsAlwaysDNS. New entries go under "Unreleased".
 - `itsalwaysdns admin-token` prints the admin token for the dashboard. The token changes each time the service starts.
 - Pull requests are now built and tested automatically on Linux, macOS and Windows.
 
+- `doctor` reports `DNS_HIJACK` when another program, such as GlobalProtect's DNS proxy, answers every port-53 query on the Mac.
+- `contrib/split-resolver`: a small script that sets up per-domain DNS through `/etc/resolver`, without running the service.
+
 ### Changed
 - `rustls` is updated to 0.23.49 and no longer held back.
 - ItsAlwaysDNS is now released under the MIT license instead of the internal-use license.
@@ -22,4 +25,7 @@ Notable changes to ItsAlwaysDNS. New entries go under "Unreleased".
 - `itsalwaysdns config load` needs sudo (or an elevated terminal) while the service is running.
 
 ### Fixed
+- DNS loop under GlobalProtect's DNS proxy, which could exhaust file descriptors and break all DNS on the Mac. The daemon now detects port-53 interception and turns pf off, limits outstanding upstream queries (8 identical, 512 in total), and also turns pf off after 3 failed self-tests in a row. This is covered by tests but hasn't been checked live with GlobalProtect.
+- `panic` now stays in effect until `resume` or `install`. Before, a running service re-applied its redirections within 5 seconds.
+- `doctor` on macOS 26: it reads the new packet-capture format, recognizes GlobalProtect's shortened process name, and captures for 10 seconds instead of 4, which had caused a false `GP_INPROCESS?`.
 - On Windows, commands sent to the running service could occasionally fail with "connection was aborted".

@@ -78,7 +78,7 @@ Everything else follows `[defaults] fallback = "system"`, which bypasses to the 
 | `itsalwaysdns import-yogadns` | Convert a YogaDNS profile (Configuration.xml) into an ItsAlwaysDNS config |
 | `sudo itsalwaysdns doctor` | Diagnose interception and VPN interaction |
 | `sudo itsalwaysdns browser disable` | Turn off browser Secure DNS, which otherwise bypasses ItsAlwaysDNS |
-| `sudo itsalwaysdns panic` | Emergency: remove every redirection |
+| `sudo itsalwaysdns panic` | Emergency: remove every redirection; the daemon stays paused until `itsalwaysdns resume` |
 | `sudo itsalwaysdns uninstall` | Remove the service (keeps the config) |
 
 The menu bar app has the same controls. It has one submenu per DNS server (status, reachable, resolves, latency, last check, Check now), plus pause/resume, flush, reload, and links to the dashboard views.
@@ -100,6 +100,7 @@ GitHub Actions runs the tests on Linux, macOS and Windows for every pull request
 ## Documentation
 - [docs/macos.md](docs/macos.md): macOS and GlobalProtect guide, modes, troubleshooting
 - [docs/api.md](docs/api.md): control API used by the dashboard, tray and CLI
+- [contrib/split-resolver/](contrib/split-resolver/README.md): per-domain DNS through `/etc/resolver`, without the service
 - [docs/parity.md](docs/parity.md): YogaDNS feature-parity matrix
 - [docs/clean-room/](docs/clean-room/): functional spec the implementation was built from
 - [docs/research/](docs/research/): GlobalProtect and macOS DNS research; browser policies and Local Network privacy

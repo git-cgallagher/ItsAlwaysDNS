@@ -8,7 +8,8 @@ use crate::config::Config;
 use crate::platform::cmd::{run, run_with};
 use crate::platform::doctor::DoctorSection;
 use crate::platform::macos_parse::{
-    ResolverSection, parse_pktap_line, parse_route_gateway, parse_route_interface, parse_scutil_dns,
+    ResolverSection, is_globalprotect_process, parse_pktap_line, parse_route_gateway, parse_route_interface,
+    parse_scutil_dns,
 };
 use crate::platform::pfrules::ANCHOR;
 use crate::upstream::address::ServerAddress;
@@ -245,6 +246,21 @@ pub fn run_doctor(cfg: &Config) -> Vec<DoctorSection> {
 
     // --- Live tests -----------------------------------------------------------------------------
     let mut live = DoctorSection::new("Live lookups");
+    let target = crate::guard::HIJACK_PROBE_TARGET;
+    match crate::guard::hijack_probe_blocking(target, Duration::from_secs(2)) {
+        Some(detail) => {
+            tags.push("DNS_HIJACK");
+            live.fail(
+                format!("Port 53 is hijacked: {target} answered"),
+                detail,
+                "No program on this Mac can reach a DNS server directly, so pf mode would loop. Ask IT to add the lab zones to Prisma Access \"Resolve Internal Domains\" (check `route -n get <lab DNS IP>` shows utun), or run a relay in the lab on a port other than 53 and set `address = \"<ip>:<port>\"`.",
+            );
+        }
+        None => live.ok(
+            format!("Port 53 is not hijacked ({target} did not answer)"),
+            "direct DNS queries leave this Mac unmodified",
+        ),
+    }
     let mut nonce = [0u8; 4];
     rand::fill(&mut nonce);
     let canary = format!("{}.{}", hex::encode(nonce), crate::engine::SELFTEST_SUFFIX);
@@ -265,14 +281,14 @@ pub fn run_doctor(cfg: &Config) -> Vec<DoctorSection> {
         let capture = std::thread::spawn(|| {
             run_with(
                 "/usr/sbin/tcpdump",
-                &["-n", "-l", "-k", "NP", "-i", "pktap,all", "port", "53"],
+                &["-n", "-l", "-k", "INPD", "-i", "pktap,all", "port", "53"],
                 None,
-                Duration::from_secs(4),
+                Duration::from_secs(10),
             )
         });
         std::thread::sleep(Duration::from_millis(900));
         let lookup =
-            run_with("/usr/bin/dscacheutil", &["-q", "host", "-a", "name", &probe], None, Duration::from_secs(3));
+            run_with("/usr/bin/dscacheutil", &["-q", "host", "-a", "name", &probe], None, Duration::from_secs(8));
         let cap = capture.join().unwrap_or_default();
         live.raw.push((format!("tcpdump (pktap) while resolving {probe}"), cap.stdout.clone()));
         live.raw.push((format!("dscacheutil -q host -a name {probe}"), lookup.stdout.clone()));
@@ -293,16 +309,12 @@ pub fn run_doctor(cfg: &Config) -> Vec<DoctorSection> {
                     format!(
                         "{} on {} {}",
                         p.process.clone().unwrap_or_else(|| "?".into()),
-                        p.interface,
+                        p.interface.as_deref().unwrap_or("?"),
                         if p.outbound { "(out)" } else { "(in)" }
                     )
                 })
                 .collect();
-            if lines.iter().any(|p| {
-                p.process.as_deref().is_some_and(|n| {
-                    n.to_ascii_lowercase().contains("globalprotect") || n.to_ascii_lowercase().contains("pangp")
-                })
-            }) {
+            if lines.iter().any(|p| p.process.as_deref().is_some_and(is_globalprotect_process)) {
                 tags.push("GP_DNSPROXY");
                 live.info(
                     "GlobalProtect re-sends DNS through its own process",
@@ -320,7 +332,9 @@ pub fn run_doctor(cfg: &Config) -> Vec<DoctorSection> {
     if tags.is_empty() {
         tags.push("UNKNOWN");
     }
-    let advice = if tags.contains(&"PF_BLOCKED") {
+    let advice = if tags.contains(&"DNS_HIJACK") {
+        "Something (GlobalProtect's DNS proxy?) answers every port-53 query on this Mac, including ItsAlwaysDNS's own: do not use pf mode here (the daemon refuses it). Use Prisma Access \"Resolve Internal Domains\", or a lab relay on a non-53 port."
+    } else if tags.contains(&"PF_BLOCKED") {
         "pf cannot redirect on this Mac: fix the pf findings, or try mode = \"override\" (experimental)."
     } else if tags.contains(&"GP_INPROCESS?") {
         "GlobalProtect handles DNS in-process: pf and resolver tricks cannot see it. Ask IT to add the lab zones to Prisma Access \"Resolve Internal Domains\" (needs Prisma Access to reach the lab DNS servers)."

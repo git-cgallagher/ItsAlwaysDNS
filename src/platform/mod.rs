@@ -121,6 +121,12 @@ pub trait Interceptor: Send + Sync {
     }
 }
 
+/// Written by `itsalwaysdns panic`; while it exists the daemon stays paused (removed by
+/// `resume` and `install`).
+pub fn panic_marker() -> std::path::PathBuf {
+    paths::state_dir().join("disabled-by-panic")
+}
+
 /// Resolves `auto` to this OS's preferred mode list (layered, primary first).
 pub fn resolve_auto(mode: InterceptMode) -> Vec<InterceptMode> {
     if mode != InterceptMode::Auto {

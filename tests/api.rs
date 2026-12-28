@@ -89,6 +89,10 @@ async fn auth_host_and_endpoints() {
         assert_eq!(q["entry"]["answers"][0], "A 10.1.1.20");
         let checked: Value = c.post("/api/servers/lab/check", &json!({})).unwrap();
         assert_eq!(checked["state"], "ok", "{checked}");
+        // This handler never reads the request body; on Windows that used to abort some connections.
+        for _ in 0..100 {
+            c.post::<Value>("/api/servers/lab/check", &json!({})).unwrap();
+        }
         let servers: Vec<Value> = c.get("/api/servers").unwrap();
         assert_eq!(servers[0]["used_by"][0], "Lab");
         let rules: Vec<Value> = c.get("/api/rules").unwrap();

@@ -12,8 +12,12 @@ Notable changes to ItsAlwaysDNS. New entries go under "Unreleased".
 ### Added
 - Contributing guide, code of conduct, security policy, and issue and pull request templates. Dependabot now proposes weekly dependency updates.
 - `itsalwaysdns admin-token` prints the admin token for the dashboard. The token changes each time the service starts.
+- Pull requests are now built and tested automatically on Linux, macOS and Windows.
 
 ### Changed
 - ItsAlwaysDNS is now released under the MIT license instead of the internal-use license.
 - The dashboard asks for the admin token the first time you validate or save a change.
 - `itsalwaysdns config load` needs sudo (or an elevated terminal) while the service is running.
+
+### Fixed
+- On Windows, commands sent to the running service could occasionally fail with "connection was aborted".

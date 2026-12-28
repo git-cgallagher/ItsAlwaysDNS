@@ -7,8 +7,6 @@ updates:
     groups:
       cargo-minor-and-patch:
         update-types: [minor, patch]
-        # rustls is held at 0.23.47 (see docs/development.md), so it gets its own pull request.
-        exclude-patterns: [rustls]
   - package-ecosystem: github-actions
     directory: /
     schedule:

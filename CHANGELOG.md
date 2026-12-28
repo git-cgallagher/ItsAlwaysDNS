@@ -15,6 +15,7 @@ Notable changes to ItsAlwaysDNS. New entries go under "Unreleased".
 - Pull requests are now built and tested automatically on Linux, macOS and Windows.
 
 ### Changed
+- `rustls` is updated to 0.23.49 and no longer held back.
 - ItsAlwaysDNS is now released under the MIT license instead of the internal-use license.
 - The README credits Chris Gallagher, Appalachian Cloud Engineering (ACE), and the license names Chris Gallagher as copyright holder.
 - The dashboard asks for the admin token the first time you validate or save a change.

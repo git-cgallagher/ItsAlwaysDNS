@@ -28,6 +28,7 @@ fn tls_acceptor(alpn: &[&[u8]]) -> (TlsAcceptor, Vec<u8>) {
     let ck = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
     let cert_der = ck.cert.der().to_vec();
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(ck.signing_key.serialize_der()));
+    #[allow(deprecated)] // see `ring_provider` in src/upstream/tls.rs
     let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
     let mut cfg = TlsServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
@@ -182,6 +183,7 @@ async fn spawn_doq() -> (std::net::SocketAddr, Vec<u8>) {
     let ck = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
     let cert_der = ck.cert.der().to_vec();
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(ck.signing_key.serialize_der()));
+    #[allow(deprecated)] // see `ring_provider` in src/upstream/tls.rs
     let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
     let mut tls = TlsServerConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&tokio_rustls::rustls::version::TLS13])

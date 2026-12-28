@@ -17,6 +17,13 @@ use super::plain::exchange_framed;
 use super::{UpstreamError, fresh_id};
 use crate::dns::{self, Question};
 
+/// rustls 0.23.48 deprecated `ring`'s provider because it has no post-quantum key exchange. It works as
+/// before; see "Dependency advisories" in docs/development.md for why it stays.
+#[allow(deprecated)]
+fn ring_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 /// Builds a client config: platform trust store (or no verification for lab servers with
 /// self-signed certificates), optionally pinned to certificate TBS hashes.
 pub fn client_config(insecure: bool, alpn: &[&[u8]], pins: &[[u8; 32]]) -> Result<Arc<ClientConfig>, String> {
@@ -33,7 +40,7 @@ pub fn client_config_with(
     tls13_only: bool,
 ) -> Result<Arc<ClientConfig>, String> {
     static VERIFIED: OnceLock<Result<Arc<dyn ServerCertVerifier>, String>> = OnceLock::new();
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(ring_provider());
     let builder = ClientConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(if tls13_only { TLS13_ONLY } else { rustls::DEFAULT_VERSIONS })
         .map_err(|e| e.to_string())?;
@@ -42,7 +49,7 @@ pub fn client_config_with(
     } else {
         VERIFIED
             .get_or_init(|| {
-                rustls_platform_verifier::Verifier::new(Arc::new(rustls::crypto::ring::default_provider()))
+                rustls_platform_verifier::Verifier::new(Arc::new(ring_provider()))
                     .map(|v| Arc::new(v) as Arc<dyn ServerCertVerifier>)
                     .map_err(|e| e.to_string())
             })

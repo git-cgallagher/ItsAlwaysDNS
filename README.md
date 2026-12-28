@@ -105,5 +105,8 @@ Windows builds use the GNU toolchain (see `docs/development.md`). The macOS and 
 ## Contributing
 See [CONTRIBUTING.md](CONTRIBUTING.md) to report a bug or propose a change, and the [code of conduct](CODE_OF_CONDUCT.md). Report security problems privately, as described in [SECURITY.md](SECURITY.md).
 
+## Credits
+Created and maintained by Chris Gallagher, [Appalachian Cloud Engineering (ACE)](https://appalachiancloud.co).
+
 ## License
 [MIT](LICENSE). The open-source libraries it links keep their own licenses. ItsAlwaysDNS was written from public documentation and observed behavior, and contains no code, text or assets from another DNS client.

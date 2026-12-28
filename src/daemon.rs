@@ -1,7 +1,7 @@
 //! The daemon: listeners, control API, interception watchdog, health checks, config reload.
 
 use std::net::{SocketAddr, ToSocketAddrs};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -26,6 +26,8 @@ pub struct Daemon {
     pub config_path: PathBuf,
     pub rt: Arc<Runtime>,
     pub api_token: String,
+    /// Also needed to change the config or browser policies (see `paths::admin_token`).
+    pub admin_token: String,
     interceptors: Mutex<Vec<Box<dyn Interceptor>>>,
     applied: Mutex<bool>,
     wake: Notify,
@@ -34,12 +36,13 @@ pub struct Daemon {
 
 impl Daemon {
     /// A daemon around an existing runtime without listeners or interception (API tests).
-    pub fn detached(config_path: PathBuf, rt: Arc<Runtime>, api_token: String) -> Arc<Daemon> {
+    pub fn detached(config_path: PathBuf, rt: Arc<Runtime>, api_token: String, admin_token: String) -> Arc<Daemon> {
         Arc::new(Daemon {
             config_mtime: Mutex::new(mtime(&config_path)),
             config_path,
             rt,
             api_token,
+            admin_token,
             interceptors: Mutex::new(Vec::new()),
             applied: Mutex::new(false),
             wake: Notify::new(),
@@ -62,10 +65,18 @@ impl Daemon {
         Ok(warnings)
     }
 
+    /// Checks a config submitted over the API: it must build, and a new query log path must stay
+    /// in our log folder, because the daemon creates and renames that file as root/LocalSystem.
+    pub fn check_submitted(&self, cfg: Config) -> Result<Engine, String> {
+        let current = self.rt.config().log.query_log_file.clone();
+        check_log_path(cfg.log.query_log_file.as_deref(), current.as_deref(), &platform::paths::log_dir())?;
+        Engine::build(cfg).map_err(|e| e.to_string())
+    }
+
     /// Validates and writes new config text (keeping a .bak), then reloads.
     pub fn save_config(&self, text: &str) -> Result<Vec<String>, String> {
         let cfg = Config::parse(text).map_err(|e| e.to_string())?;
-        Engine::build(cfg).map_err(|e| e.to_string())?;
+        self.check_submitted(cfg)?;
         // Keep the file's existing line-ending style (editors send LF).
         let crlf = std::fs::read_to_string(&self.config_path).map(|t| t.contains("\r\n")).unwrap_or(cfg!(windows));
         let normalized = text.replace("\r\n", "\n");
@@ -263,6 +274,65 @@ fn load_config(opts: &RunOptions) -> anyhow::Result<Config> {
     Config::load(&opts.config_path)
 }
 
+/// Rejects a query log path outside `dir`, unless the running config already uses it (set by an
+/// administrator in the config file itself).
+fn check_log_path(new: Option<&Path>, current: Option<&Path>, dir: &Path) -> Result<(), String> {
+    let Some(path) = new.filter(|p| Some(*p) != current) else { return Ok(()) };
+    let inside = path.strip_prefix(dir).is_ok_and(|rest| {
+        rest.components().next().is_some() && rest.components().all(|c| matches!(c, Component::Normal(_)))
+    });
+    if inside {
+        return Ok(());
+    }
+    Err(format!(
+        "invalid configuration:\n  - log.query_log_file must be inside {} (to log elsewhere, edit the config file directly)",
+        dir.display()
+    ))
+}
+
+fn random_token() -> String {
+    let mut bytes = [0u8; 24];
+    rand::fill(&mut bytes);
+    hex::encode(bytes)
+}
+
+/// Creates a new admin token on every start, so a copy that leaked earlier stops working. If the
+/// file cannot be protected it is not written, and the API then accepts no config changes.
+fn admin_token() -> String {
+    let path = platform::paths::admin_token();
+    let token = random_token();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Err(e) = write_private(&path, &token) {
+        tracing::warn!("cannot save the admin token to {}: {e}; the API will refuse config changes", path.display());
+    }
+    token
+}
+
+/// Replaces `path` with a file only root/administrators (or the user running the daemon) can read.
+fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let file = opts.open(path)?;
+    // The folder lets Users read (the tray needs the API token), so tighten the empty file first,
+    // and reopen it so the secret is only written once the new ACL is in place.
+    #[cfg(windows)]
+    platform::os::restrict_to_admins(path)?;
+    drop(file);
+    std::fs::OpenOptions::new().write(true).open(path)?.write_all(text.as_bytes())
+}
+
 /// Reads or creates the API token.
 fn api_token() -> String {
     let path = platform::paths::api_token();
@@ -272,9 +342,7 @@ fn api_token() -> String {
             return t;
         }
     }
-    let mut bytes = [0u8; 24];
-    rand::fill(&mut bytes);
-    let token = hex::encode(bytes);
+    let token = random_token();
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -284,8 +352,9 @@ fn api_token() -> String {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        // The token guards against web pages (CSRF / DNS rebinding), not local processes:
-        // the menu bar app runs as the logged-in user and must be able to read it.
+        // This token guards against web pages (CSRF / DNS rebinding), not local processes:
+        // the menu bar app runs as the logged-in user and must be able to read it. Changes to
+        // the config or browser policies also need the admin token.
         let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644));
     }
     token
@@ -327,6 +396,7 @@ pub async fn run(opts: RunOptions, mut shutdown: watch::Receiver<bool>) -> anyho
         config_path: opts.config_path.clone(),
         rt: rt.clone(),
         api_token: api_token(),
+        admin_token: admin_token(),
         interceptors: Mutex::new(Vec::new()),
         applied: Mutex::new(false),
         wake: Notify::new(),
@@ -483,4 +553,42 @@ pub async fn run(opts: RunOptions, mut shutdown: watch::Receiver<bool>) -> anyho
     let d = daemon.clone();
     tokio::task::spawn_blocking(move || d.teardown()).await.ok();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn log_path_stays_in_the_log_folder() {
+        let dir = std::env::temp_dir().join("iad-logs");
+        let ok = |new: Option<PathBuf>, current: Option<PathBuf>| {
+            check_log_path(new.as_deref(), current.as_deref(), &dir).is_ok()
+        };
+        let outside = std::env::temp_dir().join("elsewhere.jsonl");
+        assert!(ok(None, None));
+        assert!(ok(Some(dir.join("queries.jsonl")), None));
+        assert!(ok(Some(dir.join("sub").join("queries.jsonl")), None));
+        assert!(!ok(Some(outside.clone()), None));
+        assert!(!ok(Some(dir.clone()), None));
+        assert!(!ok(Some(dir.join("..").join("elsewhere.jsonl")), None));
+        assert!(!ok(Some("queries.jsonl".into()), None));
+        // Already set in the config file by an administrator: other edits must still save.
+        assert!(ok(Some(outside.clone()), Some(outside.clone())));
+        assert!(!ok(Some(outside), Some(dir.join("queries.jsonl"))));
+    }
+
+    #[test]
+    fn private_file_replaces_a_readable_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("admin-token");
+        std::fs::write(&path, "old token that was longer").unwrap();
+        write_private(&path, "new").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+    }
 }

@@ -7,6 +7,11 @@ The daemon serves a JSON API and the dashboard on a loopback address (default `h
 - Every `/api/*` request needs the token: `Authorization: Bearer <token>` (or `X-ItsAlwaysDNS-Token: <token>`).
   - The dashboard page (`GET /`) embeds it as `<meta name="iad-token" content="…">`.
   - The tray app and CLI read it from the token file (`/Library/Application Support/ItsAlwaysDNS/state/api-token` on macOS, `%ProgramData%\ItsAlwaysDNS\state\api-token` on Windows, `/var/lib/itsalwaysdns/api-token` on Linux).
+- These endpoints also need the admin token, in `X-ItsAlwaysDNS-Admin: <token>`: `PUT /api/config`, `PUT /api/config/json`, `POST /api/config/validate`, `POST /api/config/json/validate` and `POST /api/browsers/secure-dns`.
+  - They make the service write files, or open files named in the config, as root/LocalSystem. The API token can't protect that, because every local user can read it.
+  - The admin token is in `admin-token`, next to the API token file. Only root/administrators can read it, and it changes each time the service starts. `sudo itsalwaysdns admin-token` prints it.
+  - Without it they return 403 with `"admin_required": true`.
+- Any local user can still read status, config and the query log, and can pause, resume, flush or reload.
 - Errors are `{"ok": false, "error": "message"}` with a 4xx/5xx status. A 401 means a wrong or missing token.
 
 ## Static
@@ -99,10 +104,10 @@ Clears the in-memory log.
 `{"path": "...", "text": "<raw TOML>"}`
 
 ### `PUT /api/config`
-The body is the raw TOML (`text/plain`). It is validated (a full engine build) before anything is written, saved with a `.bak` copy, and reloaded. Responses: `{"ok": true, "warnings": [...]}`, or 422 with `{"ok": false, "error": "invalid configuration:\n  - …"}`.
+The body is the raw TOML (`text/plain`). It is validated (a full engine build) before anything is written, saved with a `.bak` copy, and reloaded. Needs the admin token. A new `log.query_log_file` must be inside the log folder (`/Library/Logs/ItsAlwaysDNS`, `%ProgramData%\ItsAlwaysDNS\logs` or `/var/log/itsalwaysdns`); to log elsewhere, edit the config file. Responses: `{"ok": true, "warnings": [...]}`, or 422 with `{"ok": false, "error": "invalid configuration:\n  - …"}`.
 
 ### `POST /api/config/validate`
-The body is raw TOML. Returns `{"ok": true, "warnings": []}` or `{"ok": false, "error": "…"}`. Nothing is saved.
+The body is raw TOML. Returns `{"ok": true, "warnings": []}` or `{"ok": false, "error": "…"}`. Nothing is saved. Needs the admin token, because validating opens the files a config names.
 
 ### `POST /api/reload`
 Re-reads the config file. Returns `{"ok": true, "warnings": []}` or 422.

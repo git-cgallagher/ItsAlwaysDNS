@@ -202,4 +202,9 @@ pub mod paths {
     pub fn api_token() -> PathBuf {
         state_dir().join("api-token")
     }
+
+    /// File holding the token for config and policy changes; readable by root/administrators only.
+    pub fn admin_token() -> PathBuf {
+        state_dir().join("admin-token")
+    }
 }

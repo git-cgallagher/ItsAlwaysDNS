@@ -8,6 +8,7 @@ use std::time::Duration;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use crate::api::ADMIN_HEADER;
 use crate::config::Config;
 use crate::platform::paths;
 
@@ -15,6 +16,8 @@ use crate::platform::paths;
 pub struct ApiClient {
     pub addr: SocketAddr,
     pub token: String,
+    /// Needed for config and browser-policy changes; see [`ApiClient::with_admin`].
+    pub admin_token: Option<String>,
     pub timeout: Duration,
 }
 
@@ -39,7 +42,13 @@ impl ApiClient {
         let token = std::fs::read_to_string(&token_path)
             .map(|t| t.trim().to_string())
             .map_err(|e| ClientError::NoToken(format!("{}: {e}", token_path.display())))?;
-        Ok(ApiClient { addr, token, timeout: Duration::from_secs(30) })
+        Ok(ApiClient { addr, token, admin_token: None, timeout: Duration::from_secs(30) })
+    }
+
+    /// Adds the admin token when this process may read it (root/administrator).
+    pub fn with_admin(mut self) -> ApiClient {
+        self.admin_token = std::fs::read_to_string(paths::admin_token()).ok().map(|t| t.trim().to_string());
+        self
     }
 
     pub fn dashboard_url(&self) -> String {
@@ -79,8 +88,9 @@ impl ApiClient {
         stream.set_read_timeout(Some(self.timeout))?;
         stream.set_write_timeout(Some(self.timeout))?;
         let body = body.unwrap_or_default();
+        let admin = self.admin_token.as_ref().map(|t| format!("{ADMIN_HEADER}: {t}\r\n")).unwrap_or_default();
         let req = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\nAccept: application/json\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\n{admin}Accept: application/json\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             self.addr,
             self.token,
             body.len()

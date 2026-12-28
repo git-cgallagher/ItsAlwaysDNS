@@ -35,7 +35,7 @@ sudo dist/ItsAlwaysDNS/itsalwaysdns install
 sudo itsalwaysdns status          # layers, self-test, servers
 open http://127.0.0.1:5380/       # dashboard
 ```
-Edit the rules in the dashboard (Config tab) or in `/Library/Application Support/ItsAlwaysDNS/config.toml`. Changes apply automatically.
+Edit the rules in the dashboard (Config tab) or in `/Library/Application Support/ItsAlwaysDNS/config.toml`. Changes apply automatically. The dashboard asks for an admin token before it changes anything; `sudo itsalwaysdns admin-token` prints it.
 
 For GlobalProtect specifics, troubleshooting and the interception modes, see [docs/macos.md](docs/macos.md).
 
@@ -73,7 +73,8 @@ Everything else follows `[defaults] fallback = "system"`, which bypasses to the 
 | `itsalwaysdns log -f` | Live query log |
 | `itsalwaysdns pause 15` / `resume` | Temporarily send everything to the system DNS |
 | `itsalwaysdns flush` / `reload` | Flush caches, re-read the config |
-| `itsalwaysdns config load team.toml` | Validate a config and hot-load it (like YogaDNS's /SilentLoad) |
+| `sudo itsalwaysdns admin-token` | Print the token the dashboard needs to change settings |
+| `sudo itsalwaysdns config load team.toml` | Validate a config and hot-load it (like YogaDNS's /SilentLoad) |
 | `itsalwaysdns import-yogadns` | Convert a YogaDNS profile (Configuration.xml) into an ItsAlwaysDNS config |
 | `sudo itsalwaysdns doctor` | Diagnose interception and VPN interaction |
 | `sudo itsalwaysdns browser disable` | Turn off browser Secure DNS, which otherwise bypasses ItsAlwaysDNS |

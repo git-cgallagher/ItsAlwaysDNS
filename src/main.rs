@@ -43,6 +43,8 @@ enum Cmd {
     Uninstall,
     /// Emergency: remove every DNS redirection ItsAlwaysDNS may have left behind
     Panic,
+    /// Print the token that lets the dashboard change the config (new after every service start)
+    AdminToken,
     /// Show daemon and interception status
     Status,
     /// List DNS servers with their health
@@ -486,6 +488,14 @@ fn run_cli(cmd: Cmd, config_path: PathBuf) -> anyhow::Result<()> {
             }
             Ok(())
         }
+        Cmd::AdminToken => {
+            require_admin("admin-token")?;
+            let path = paths::admin_token();
+            let token = std::fs::read_to_string(&path)
+                .map_err(|e| anyhow::anyhow!("cannot read {}: {e}; is the service running?", path.display()))?;
+            println!("{}", token.trim());
+            Ok(())
+        }
         Cmd::Dashboard => {
             let url =
                 client(&config_path).map(|c| c.dashboard_url()).unwrap_or_else(|_| "http://127.0.0.1:5380/".into());
@@ -529,7 +539,7 @@ fn config_cmd(cmd: ConfigCmd, config_path: &std::path::Path) -> anyhow::Result<(
         ConfigCmd::Load { file } => {
             let text = std::fs::read_to_string(&file)?;
             let engine = itsalwaysdns::engine::Engine::build(Config::parse(&text)?)?;
-            match ApiClient::from_config(config_path) {
+            match ApiClient::from_config(config_path).map(ApiClient::with_admin) {
                 Ok(c) => {
                     let r: Value = c.put_text("/api/config", &text)?;
                     println!("Loaded {} into the running daemon.", file.display());

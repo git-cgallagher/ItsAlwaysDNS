@@ -185,8 +185,51 @@
     constructor(message, status, data) { super(message); this.status = status; this.data = data; }
   }
 
+  // Kept in memory only, so it is gone when the page closes.
+  let adminToken = '';
+  let adminPrompt = null;
+
+  /** Asks for the admin token; resolves to true once one was entered, false when cancelled. */
+  function askAdminToken(rejected) {
+    if (adminPrompt) return adminPrompt;
+    const dlg = $('#adlg');
+    const input = $('#adlg-token');
+    const win = S.status && S.status.platform === 'windows';
+    input.value = '';
+    $('#adlg-cmd').textContent = (win ? '' : 'sudo ') + 'itsalwaysdns admin-token';
+    $('#adlg-where').textContent = win ? 'an elevated (Run as administrator) terminal' : 'a terminal';
+    $('#adlg-error').hidden = !rejected;
+    dlg.returnValue = '';
+    adminPrompt = new Promise((resolve) => {
+      dlg.addEventListener('close', () => {
+        adminPrompt = null;
+        const ok = dlg.returnValue === 'ok' && !!input.value.trim();
+        if (ok) adminToken = input.value.trim();
+        input.value = '';
+        resolve(ok);
+      }, { once: true });
+    });
+    dlg.showModal();
+    input.focus();
+    return adminPrompt;
+  }
+
   async function api(method, path, body) {
+    for (;;) {
+      const used = adminToken;
+      try {
+        return await request(method, path, body);
+      } catch (e) {
+        if (!(e.status === 403 && e.data && e.data.admin_required)) throw e;
+        if (used && used === adminToken) adminToken = '';
+        if (!adminToken && !(await askAdminToken(!!used))) throw new ApiError('Not changed: administrator access is needed.', 403);
+      }
+    }
+  }
+
+  async function request(method, path, body) {
     const opts = { method, headers: { Authorization: 'Bearer ' + TOKEN }, cache: 'no-store' };
+    if (adminToken) opts.headers['X-ItsAlwaysDNS-Admin'] = adminToken;
     if (body !== undefined) {
       if (typeof body === 'string') {
         opts.headers['Content-Type'] = 'text/plain; charset=utf-8';
@@ -1453,7 +1496,7 @@
             } }, 'Reload the file'),
           ],
         });
-      } else if (e.status === 422 || (e.data && e.data.ok === false)) configMessage('down', 'Not saved: invalid configuration', e.message);
+      } else if (e.status !== 403 && (e.status === 422 || (e.data && e.data.ok === false))) configMessage('down', 'Not saved: invalid configuration', e.message);
       else configMessage('down', 'Not saved', e.message);
     } finally {
       if (btn) setBusy(btn, false);

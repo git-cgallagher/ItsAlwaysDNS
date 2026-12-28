@@ -4,6 +4,9 @@
 //! (`Authorization: Bearer …` or `X-ItsAlwaysDNS-Token`), which the dashboard page embeds and
 //! the tray/CLI read from the token file. Together with the Host-header check this stops web
 //! pages from driving the API (CSRF, DNS rebinding); it is not meant to stop local processes.
+//! Those can read status, pause, flush and so on, but anything that makes the daemon write or
+//! open files of the caller's choosing also needs the admin token (`X-ItsAlwaysDNS-Admin`),
+//! which only root/administrators can read.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -14,7 +17,7 @@ use axum::extract::{Path, Query, Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -25,7 +28,18 @@ use crate::querylog::LogQuery;
 
 type AppState = Arc<Daemon>;
 
+/// Header carrying the admin token.
+pub const ADMIN_HEADER: &str = "x-itsalwaysdns-admin";
+
 pub fn router(d: Arc<Daemon>) -> Router {
+    // Validating also opens the files a config names (`domain_files`) as the daemon.
+    let admin = Router::new()
+        .route("/config", put(put_config))
+        .route("/config/validate", post(validate_config))
+        .route("/config/json", put(put_config_json))
+        .route("/config/json/validate", post(validate_config_json))
+        .route("/browsers/secure-dns", post(browsers_secure_dns))
+        .route_layer(middleware::from_fn_with_state(d.clone(), require_admin_token));
     let api = Router::new()
         .route("/status", get(status))
         .route("/servers", get(servers))
@@ -34,10 +48,8 @@ pub fn router(d: Arc<Daemon>) -> Router {
         .route("/pools", get(pools))
         .route("/rules", get(rules))
         .route("/log", get(log).delete(clear_log))
-        .route("/config", get(get_config).put(put_config))
-        .route("/config/validate", post(validate_config))
-        .route("/config/json", get(get_config_json).put(put_config_json))
-        .route("/config/json/validate", post(validate_config_json))
+        .route("/config", get(get_config))
+        .route("/config/json", get(get_config_json))
         .route("/import/yogadns", post(import_yogadns))
         .route("/reload", post(reload))
         .route("/cache/flush", post(flush_cache))
@@ -47,7 +59,7 @@ pub fn router(d: Arc<Daemon>) -> Router {
         .route("/network", get(network))
         .route("/doctor", get(doctor))
         .route("/browsers", get(browsers))
-        .route("/browsers/secure-dns", post(browsers_secure_dns))
+        .merge(admin)
         .layer(middleware::from_fn_with_state(d.clone(), require_token));
     Router::new()
         .route("/", get(index))
@@ -107,6 +119,21 @@ async fn require_token(State(d): State<AppState>, req: Request, next: Next) -> R
     let presented = bearer.or(custom).unwrap_or("");
     if !constant_eq(presented.as_bytes(), d.api_token.as_bytes()) {
         return err(StatusCode::UNAUTHORIZED, "missing or wrong API token");
+    }
+    next.run(req).await
+}
+
+/// Runs after `require_token`, on the routes that change the config or browser policies.
+async fn require_admin_token(State(d): State<AppState>, req: Request, next: Next) -> Response {
+    let presented = req.headers().get(ADMIN_HEADER).and_then(|h| h.to_str().ok()).map(str::trim).unwrap_or("");
+    if !constant_eq(presented.as_bytes(), d.admin_token.as_bytes()) {
+        let how = if cfg!(windows) { "in an elevated terminal" } else { "with sudo" };
+        let error = format!(
+            "this change needs administrator rights: run the command {how}, or in the dashboard enter the token \
+             printed by `itsalwaysdns admin-token` (run {how})"
+        );
+        let body = json!({"ok": false, "error": error, "admin_required": true});
+        return (StatusCode::FORBIDDEN, Json(body)).into_response();
     }
     next.run(req).await
 }
@@ -390,10 +417,11 @@ async fn put_config(State(d): State<AppState>, Query(v): Query<VersionQuery>, bo
     }
 }
 
-async fn validate_config(body: String) -> Json<Value> {
-    match crate::config::Config::parse(&body).and_then(crate::engine::Engine::build) {
+async fn validate_config(State(d): State<AppState>, body: String) -> Json<Value> {
+    let parsed = crate::config::Config::parse(&body).map_err(|e| e.to_string());
+    match parsed.and_then(|cfg| d.check_submitted(cfg)) {
         Ok(engine) => Json(json!({"ok": true, "warnings": engine.warnings})),
-        Err(e) => Json(json!({"ok": false, "error": e.to_string()})),
+        Err(e) => Json(json!({"ok": false, "error": e})),
     }
 }
 
@@ -547,14 +575,14 @@ async fn put_config_json(
 }
 
 /// Validates a JSON configuration without saving it.
-async fn validate_config_json(Json(cfg): Json<crate::config::Config>) -> Json<Value> {
+async fn validate_config_json(State(d): State<AppState>, Json(cfg): Json<crate::config::Config>) -> Json<Value> {
     let errors = cfg.validate();
     if !errors.is_empty() {
         return Json(json!({"ok": false, "error": format!("invalid configuration:\n  - {}", errors.join("\n  - "))}));
     }
-    match crate::engine::Engine::build(cfg) {
+    match d.check_submitted(cfg) {
         Ok(engine) => Json(json!({"ok": true, "warnings": engine.warnings})),
-        Err(e) => Json(json!({"ok": false, "error": e.to_string()})),
+        Err(e) => Json(json!({"ok": false, "error": e})),
     }
 }
 

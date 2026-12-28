@@ -29,7 +29,7 @@ Files:
 
 | Path | Contents |
 |---|---|
-| `/Library/Application Support/ItsAlwaysDNS/config.toml` | Configuration (root-owned; edit with sudo or the dashboard) |
+| `/Library/Application Support/ItsAlwaysDNS/config.toml` | Configuration (root-owned; edit with sudo, or in the dashboard with the token from `sudo itsalwaysdns admin-token`) |
 | `/Library/Application Support/ItsAlwaysDNS/bin/` | Binaries (`/usr/local/bin/itsalwaysdns` is a symlink) |
 | `/Library/LaunchDaemons/com.itsalwaysdns.daemon.plist` | Daemon (root) |
 | `/Library/LaunchAgents/com.itsalwaysdns.tray.plist` | Menu bar app (each user, at login) |

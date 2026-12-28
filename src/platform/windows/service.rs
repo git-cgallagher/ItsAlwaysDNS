@@ -128,6 +128,14 @@ pub fn icacls_args(dir: &Path) -> Vec<String> {
     ]
 }
 
+/// Lets only SYSTEM and Administrators read or change a file.
+pub fn restrict_to_admins(file: &Path) -> std::io::Result<()> {
+    let target = file.display().to_string();
+    let args = [&target, "/inheritance:r", "/grant:r", "*S-1-5-18:F", "*S-1-5-32-544:F", "/Q"];
+    let out = cmd::run("icacls", &args);
+    if out.ok() { Ok(()) } else { Err(std::io::Error::other(format!("icacls failed: {}", out.stderr.trim()))) }
+}
+
 pub fn install(opts: &ServiceOptions) -> anyhow::Result<Vec<String>> {
     let mut actions = Vec::new();
     let dir = install_dir();

@@ -24,7 +24,7 @@ use super::{InterceptPlan, Interceptor, ServiceOptions};
 use crate::config::{Config, InterceptMode, InterceptionConfig};
 use crate::netstate::NetSnapshot;
 
-pub use service::{SERVICE_NAME, run_service};
+pub use service::{SERVICE_NAME, restrict_to_admins, run_service};
 
 /// Marker on everything we create (NRPT rule comments and display names).
 const TAG: &str = "ItsAlwaysDNS";

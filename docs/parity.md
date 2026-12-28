@@ -110,7 +110,7 @@ This matrix maps every item in the clean-room spec (`docs/clean-room/yogadns-fun
 | GU-06 | Notifications | 🟡 | macOS and Linux desktop notifications when a server goes down or recovers, interception fails, or the daemon stops. On Windows, the icon color and tooltip show it. |
 | GU-07 | Status indication | ✅ | |
 | CF-01 | Human-readable config, import/export | ✅ ➕ | TOML. Dashboard download/import, `config show`, and `import-yogadns` converts YogaDNS profiles. |
-| CF-02 | `/SilentLoad` | ✅ | `itsalwaysdns config load <file>` validates and hot-loads the file into the running daemon. |
+| CF-02 | `/SilentLoad` | ✅ | `sudo itsalwaysdns config load <file>` validates and hot-loads the file into the running daemon. |
 | CF-04 | Imported hosts files | ✅ | |
 | SM-01/02 | Service mode and manager | ✅ | `install`, `uninstall`, `status`, `doctor` |
 

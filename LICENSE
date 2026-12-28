@@ -1,28 +1,21 @@
-ItsAlwaysDNS Internal Use License
+MIT License
 
-Copyright (c) 2026 the ItsAlwaysDNS authors. All rights reserved.
+Copyright (c) 2026 the ItsAlwaysDNS authors
 
-1. Grant. Members of the licensee's organization may use, copy, build and modify this software
-   (source and binaries) solely for internal development, testing and operations within that
-   organization.
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
 
-2. No distribution. You may not distribute, publish, sublicense, sell, lease, lend, host for
-   others, or otherwise make this software or any modified version of it available to any
-   third party, in source or binary form, in whole or in part. Copies may only reside on
-   systems owned or controlled by the licensee's organization and used by its personnel.
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
 
-3. Third-party components. This software links open-source libraries that remain under their
-   own licenses (listed in Cargo.lock; predominantly MIT, Apache-2.0, BSD and ISC). Nothing in
-   this license restricts rights granted by those licenses for those components.
-
-4. Clean-room provenance. This software was written from publicly available documentation and
-   observed behavior. It contains no code, text or assets taken from any third-party DNS client.
-
-5. No warranty. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-   PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
-   LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
-   OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-   DEALINGS IN THE SOFTWARE.
-
-6. Termination. Any use outside these terms terminates this license automatically.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

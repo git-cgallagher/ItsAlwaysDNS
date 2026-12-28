@@ -40,7 +40,7 @@ else
   for b in "${BINS[@]}"; do cp "target/release/$b" "$OUT/"; done
 fi
 
-# Apple silicon refuses to run unsigned code; an ad-hoc signature is enough for internal use.
+# Apple silicon refuses to run unsigned code; an ad-hoc signature is enough on the Mac that built it.
 codesign --force --sign - "${BINS[@]/#/$OUT/}"
 cp config.example.toml README.md LICENSE "$OUT/"
 cp -R docs "$OUT/docs"

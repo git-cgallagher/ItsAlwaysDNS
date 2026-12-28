@@ -2,7 +2,7 @@
 
 Per-domain DNS routing for developers on full-tunnel VPNs. Send `*.lab.example` to 10.0.10.53 and `*.staging.example` to 10.0.20.53, and leave everything else with the VPN's DNS. A menu bar icon shows whether each DNS server is reachable and resolving.
 
-ItsAlwaysDNS is a clean-room, cross-platform reimplementation of YogaDNS's feature set. macOS is the primary target, including Macs where GlobalProtect ignores `/etc/resolver`. It also runs on Windows and Linux. Internal use only; see [LICENSE](LICENSE).
+ItsAlwaysDNS is a clean-room, cross-platform reimplementation of YogaDNS's feature set. macOS is the primary target, including Macs where GlobalProtect ignores `/etc/resolver`. It also runs on Windows and Linux.
 
 ## How it works
 ```
@@ -104,3 +104,6 @@ Windows builds use the GNU toolchain (see `docs/development.md`). The macOS and 
 
 ## Contributing
 See [CONTRIBUTING.md](CONTRIBUTING.md) to report a bug or propose a change, and the [code of conduct](CODE_OF_CONDUCT.md). Report security problems privately, as described in [SECURITY.md](SECURITY.md).
+
+## License
+[MIT](LICENSE). The open-source libraries it links keep their own licenses. ItsAlwaysDNS was written from public documentation and observed behavior, and contains no code, text or assets from another DNS client.

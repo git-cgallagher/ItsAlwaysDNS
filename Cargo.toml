@@ -3,7 +3,7 @@ name = "itsalwaysdns"
 version = "0.1.0"
 edition = "2024"
 description = "Per-domain DNS routing for developers on full-tunnel VPNs"
-license-file = "LICENSE"
+license = "MIT"
 publish = false
 
 [features]

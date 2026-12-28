@@ -21,4 +21,4 @@ Use the [issue forms](https://github.com/git-cgallagher/ItsAlwaysDNS/issues/new/
 - **No private details.** Keep secrets and real zones, DNS servers and company names out of code, tests, docs and commits. Your own settings belong in `config.local.toml`, which git ignores.
 - **DNS must recover.** A change to interception has to leave the system's DNS working if the service crashes, stops or is uninstalled.
 
-By taking part you agree to follow the [code of conduct](CODE_OF_CONDUCT.md).
+Contributions are accepted under the [MIT license](LICENSE). By taking part you agree to follow the [code of conduct](CODE_OF_CONDUCT.md).

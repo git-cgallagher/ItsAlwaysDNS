@@ -101,3 +101,6 @@ Windows builds use the GNU toolchain (see `docs/development.md`). The macOS and 
 - [docs/parity.md](docs/parity.md): YogaDNS feature-parity matrix
 - [docs/clean-room/](docs/clean-room/): functional spec the implementation was built from
 - [docs/research/](docs/research/): GlobalProtect and macOS DNS research; browser policies and Local Network privacy
+
+## Contributing
+See [CONTRIBUTING.md](CONTRIBUTING.md) to report a bug or propose a change, and the [code of conduct](CODE_OF_CONDUCT.md). Report security problems privately, as described in [SECURITY.md](SECURITY.md).

@@ -10,6 +10,7 @@ Notable changes to ItsAlwaysDNS. New entries go under "Unreleased".
 - Updated dependencies with published advisories. The one that matters most is `rustls-webpki`, which could accept certificates issued through distrusted emSign intermediates whose keys are public (CVE-2026-111943, Linux only). Also updated: `rustls`, `webpki-roots`, `webpki-root-certs`, `tokio`, `serde_json`, `url`, `rustix`, `tao` and `curve25519-dalek` 5.x.
 
 ### Added
+- Contributing guide, code of conduct, security policy, and issue and pull request templates. Dependabot now proposes weekly dependency updates.
 - `itsalwaysdns admin-token` prints the admin token for the dashboard. The token changes each time the service starts.
 
 ### Changed

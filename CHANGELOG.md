@@ -11,6 +11,7 @@ Notable changes to ItsAlwaysDNS. New entries go under "Unreleased".
 
 ### Added
 - `itsalwaysdns admin-token` prints the admin token for the dashboard. The token changes each time the service starts.
+- Pull requests are now built and tested automatically on Linux, macOS and Windows.
 
 ### Changed
 - The dashboard asks for the admin token the first time you validate or save a change.

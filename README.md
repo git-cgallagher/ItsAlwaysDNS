@@ -95,6 +95,8 @@ cargo test
 Windows builds use the GNU toolchain (see `docs/development.md`). The macOS and Linux code paths can be type-checked from any host:
 `cargo check --no-default-features --target aarch64-apple-darwin`.
 
+GitHub Actions runs the tests on Linux, macOS and Windows for every pull request.
+
 ## Documentation
 - [docs/macos.md](docs/macos.md): macOS and GlobalProtect guide, modes, troubleshooting
 - [docs/api.md](docs/api.md): control API used by the dashboard, tray and CLI

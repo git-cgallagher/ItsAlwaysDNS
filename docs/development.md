@@ -45,6 +45,15 @@ The `tls` feature needs a C cross-compiler for the target (`ring`), so cross-che
 - `tests/dnsproxy.rs` covers the DNS-proxy listener: routing and bypass to the header's original server over UDP and TCP, the loop guard, and ignoring unframed traffic.
 - The DNSCrypt client is tested against an in-process DNSCrypt responder, and was verified live against Quad9 (`sdns://AQMAAAAAAAAADDkuOS45Ljk6ODQ0MyBnyEe4yHWM0SAkVUO-dWdG3zTfHYTAC4xHA2jfgh2GPhkyLmRuc2NyeXB0LWNlcnQucXVhZDkubmV0`).
 
+### Continuous integration
+`.github/workflows/ci.yml` runs on every pull request and on pushes to `main`:
+- `cargo test` on Linux, macOS (Apple silicon) and Windows. The Windows job uses the GNU toolchain, like the Windows builds.
+- A check of the headless build (Linux), `cargo fmt --check`, and an unsigned compile of the macOS DNS-proxy extension.
+
+The jobs don't install the service or change system DNS, so interception, file permissions and the tray still need a check on a real machine before a release.
+
+Pull requests from forks run untrusted code. Keep the `pull_request` trigger (not `pull_request_target`), the read-only token and no secrets, and pin actions to a full commit SHA.
+
 ## Running a dev daemon without admin rights
 ```toml
 [listen]

@@ -69,7 +69,7 @@ cargo run -- --config dev.toml status
 ```
 
 ## Dependency advisories
-Dependabot (`.github/dependabot.yml`) proposes updates every week: minor and patch versions together, and major versions and `rustls` separately.
+Dependabot (`.github/dependabot.yml`) proposes updates every week: minor and patch versions together, and major versions separately.
 
 Check `Cargo.lock` against the [RustSec advisory database](https://rustsec.org/) with `cargo audit` (`cargo install cargo-audit`). Known findings with no upgrade available yet:
 
@@ -79,4 +79,4 @@ Check `Cargo.lock` against the [RustSec advisory database](https://rustsec.org/)
 | `proc-macro-error` 1.0 | RUSTSEC-2024-0370 (unmaintained) | Build-time dependency of the same GTK3 bindings |
 | `curve25519-dalek` 4.1 | RUSTSEC-2026-0620 | Required by `crypto_box` 0.9. Affects Edwards/Ristretto arithmetic in nightly AVX-512 builds only; `crypto_box` key agreement uses X25519 |
 
-`rustls` is locked to 0.23.47 because 0.23.48 deprecates the `ring` provider's `default_provider()` that `src/upstream/tls.rs` uses.
+`rustls` 0.23.48 deprecated the `ring` provider's `default_provider()` because it has no post-quantum key exchange. `src/upstream/tls.rs` still uses it and silences the warning, so `rustls` can keep getting updates. The replacement is the `aws-lc-rs` provider, which would add a second C crypto library to build.

@@ -89,14 +89,16 @@ impl ApiClient {
         stream.set_write_timeout(Some(self.timeout))?;
         let body = body.unwrap_or_default();
         let admin = self.admin_token.as_ref().map(|t| format!("{ADMIN_HEADER}: {t}\r\n")).unwrap_or_default();
-        let req = format!(
+        let mut req = format!(
             "{method} {path} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\n{admin}Accept: application/json\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             self.addr,
             self.token,
             body.len()
         );
+        // One write for headers and body: some handlers answer without reading the body, and a body
+        // that arrives after the server closes resets the connection and can lose the response.
+        req.push_str(&body);
         stream.write_all(req.as_bytes())?;
-        stream.write_all(body.as_bytes())?;
         let mut reader = BufReader::new(stream);
         let mut status_line = String::new();
         reader.read_line(&mut status_line)?;

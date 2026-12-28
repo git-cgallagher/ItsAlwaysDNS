@@ -16,3 +16,6 @@ Notable changes to ItsAlwaysDNS. New entries go under "Unreleased".
 ### Changed
 - The dashboard asks for the admin token the first time you validate or save a change.
 - `itsalwaysdns config load` needs sudo (or an elevated terminal) while the service is running.
+
+### Fixed
+- On Windows, commands sent to the running service could occasionally fail with "connection was aborted".

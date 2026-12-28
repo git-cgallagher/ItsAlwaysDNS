@@ -16,6 +16,7 @@ Notable changes to ItsAlwaysDNS. New entries go under "Unreleased".
 
 ### Changed
 - ItsAlwaysDNS is now released under the MIT license instead of the internal-use license.
+- The README credits Chris Gallagher, Appalachian Cloud Engineering (ACE), and the license names Chris Gallagher as copyright holder.
 - The dashboard asks for the admin token the first time you validate or save a change.
 - `itsalwaysdns config load` needs sudo (or an elevated terminal) while the service is running.
 
